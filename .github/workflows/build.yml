@@ -30,9 +30,12 @@ jobs:
         os: [ubuntu-24.04, windows-2025, macos-15]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 25
+    defaults:
+      run:
+        shell: bash
     steps:
       - uses: actions/checkout@v7
-      - uses: astral-sh/setup-uv@v10
+      - uses: astral-sh/setup-uv@v10.4.2
       - name: Install a small desktop to test on
         if: runner.os == 'Linux'
         run: |
@@ -43,7 +46,7 @@ jobs:
       - name: Check the code
         if: runner.os == 'Linux'
         run: |
-          uv run ruff check openfall tests packaging
+          uv run ruff check openfall tests packaging 2>&1 | tee -a run.log
           for file in openfall/web/*.js; do node --check "$file"; done
       - name: Test on a desktop
         if: runner.os == 'Linux'
@@ -52,17 +55,23 @@ jobs:
           XDG_SESSION_TYPE: x11
         run: |
           xvfb-run -a -s "-screen 0 1280x800x24" dbus-run-session -- sh -c '
-            openbox & sleep 1; uv run pytest -rs -n auto --dist loadfile'
+            openbox & sleep 1; uv run pytest -rs -n auto --dist loadfile' 2>&1 | tee -a run.log
       - name: Test
         if: runner.os != 'Linux'
-        run: uv run pytest -rs -n auto --dist loadfile
+        run: uv run pytest -rs -n auto --dist loadfile 2>&1 | tee -a run.log
       - name: Start from source on a computer without uv
         if: runner.os != 'Windows'
-        run: env PATH=/usr/bin:/bin:/usr/sbin:/sbin sh ./start.sh doctor
+        run: env PATH=/usr/bin:/bin:/usr/sbin:/sbin sh ./start.sh doctor 2>&1 | tee -a run.log
       - name: Start from source
         if: runner.os == 'Windows'
         shell: cmd
         run: call .\start.bat doctor
+      - name: Show the end of the log on the summary page
+        if: failure()
+        run: |
+          touch run.log
+          tail -n 90 run.log | perl -0pe 's/%/%25/g; s/\r//g; s/\n/%0A/g' > end.txt
+          echo "::error title=End of the log::$(cat end.txt)"
 
   package:
     needs: test
@@ -77,9 +86,12 @@ jobs:
           - { os: ubuntu-22.04, name: linux, program: dist/openfall/openfall }
     runs-on: ${{ matrix.os }}
     timeout-minutes: 40
+    defaults:
+      run:
+        shell: bash
     steps:
       - uses: actions/checkout@v7
-      - uses: astral-sh/setup-uv@v10
+      - uses: astral-sh/setup-uv@v10.4.2
       - name: Install what the package contains or needs for a test
         if: runner.os == 'Linux'
         run: |
@@ -87,15 +99,16 @@ jobs:
           sudo apt-get install -qy --no-install-recommends xvfb openbox libportaudio2
       - name: Install Inno Setup
         if: runner.os == 'Windows'
+        shell: pwsh
         run: |
           if (-not (Test-Path "C:\Program Files*\Inno Setup *\ISCC.exe")) {
             choco install innosetup --yes --no-progress
           }
       - run: uv sync --frozen --no-dev --group package
-      - run: uv run --no-sync python packaging/build.py
+      - run: uv run --no-sync python packaging/build.py 2>&1 | tee -a run.log
       - name: Try the packaged app
         if: runner.os != 'Linux'
-        run: uv run --no-sync python packaging/check.py ${{ matrix.program }}
+        run: uv run --no-sync python packaging/check.py ${{ matrix.program }} 2>&1 | tee -a run.log
       - name: Try the packaged app
         if: runner.os == 'Linux'
         env:
@@ -103,12 +116,19 @@ jobs:
         run: |
           sudo apt-get install -qy ./dist/OpenFall-linux-amd64.deb
           xvfb-run -a -s "-screen 0 1280x800x24" sh -c '
-            openbox & sleep 1; uv run --no-sync python packaging/check.py openfall'
+            openbox & sleep 1; uv run --no-sync python packaging/check.py openfall' 2>&1 | tee -a run.log
       - name: Try the installer
         if: runner.os == 'Windows'
         run: |
-          Start-Process -Wait dist\OpenFall-windows-setup.exe -ArgumentList "/VERYSILENT","/SUPPRESSMSGBOXES"
-          uv run --no-sync python packaging/check.py "$env:LOCALAPPDATA\Programs\OpenFall\openfall-cli.exe" --no-browser
+          MSYS_NO_PATHCONV=1 dist/OpenFall-windows-setup.exe /VERYSILENT /SUPPRESSMSGBOXES
+          uv run --no-sync python packaging/check.py \
+            "$LOCALAPPDATA/Programs/OpenFall/openfall-cli.exe" --no-browser 2>&1 | tee -a run.log
+      - name: Show the end of the log on the summary page
+        if: failure()
+        run: |
+          touch run.log
+          tail -n 90 run.log | perl -0pe 's/%/%25/g; s/\r//g; s/\n/%0A/g' > end.txt
+          echo "::error title=End of the log::$(cat end.txt)"
       - uses: actions/upload-artifact@v7
         with:
           name: ${{ matrix.name }}
