@@ -62,7 +62,7 @@ jobs:
       - name: Start from source
         if: runner.os == 'Windows'
         shell: cmd
-        run: call start.bat doctor
+        run: call .\start.bat doctor
 
   package:
     needs: test

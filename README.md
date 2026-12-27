@@ -110,7 +110,7 @@ system offers one.
 ```
 git clone https://github.com/anastoyou/openfall
 cd openfall
-start.bat        # Windows
+.\start.bat      # Windows
 ./start.sh       # macOS and Linux
 ```
 
