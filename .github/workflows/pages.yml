@@ -1,4 +1,5 @@
-# Publishes the folder site/ as the project's page.
+# Publishes the folder site/ as the project's page, through the branch gh-pages.
+# GitHub turns that branch into a page by itself, so there is nothing to set up.
 name: Page
 
 on:
@@ -8,25 +9,23 @@ on:
   workflow_dispatch:
 
 permissions:
-  contents: read
+  contents: write
   pages: write
-  id-token: write
 
 concurrency:
   group: pages
-  cancel-in-progress: true
 
 jobs:
   publish:
     runs-on: ubuntu-24.04
-    environment:
-      name: github-pages
-      url: ${{ steps.page.outputs.page_url }}
+    timeout-minutes: 5
     steps:
       - uses: actions/checkout@v7
-      - uses: actions/configure-pages@v6
-      - uses: actions/upload-pages-artifact@v5
         with:
-          path: site
-      - id: page
-        uses: actions/deploy-pages@v5
+          fetch-depth: 0
+      - name: Copy the page to its branch
+        run: git push origin "$(git subtree split --prefix site -q):refs/heads/gh-pages"
+      - name: Ask GitHub to publish it
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh api -X POST "repos/$GITHUB_REPOSITORY/pages/builds"

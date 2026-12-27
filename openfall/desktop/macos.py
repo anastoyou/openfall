@@ -15,7 +15,7 @@ from typing import Any
 
 import ApplicationServices as AX
 import Quartz
-from AppKit import NSApplicationActivateIgnoringOtherApps, NSWorkspace
+from AppKit import NSRunningApplication
 
 from ..core.config import child_environment
 from ..core.registry import ToolError
@@ -156,14 +156,30 @@ class MacDesktop(Desktop):
         self._elements[number] = element
         return number
 
+    @staticmethod
+    def _running() -> list[Any]:
+        """Apps with windows, from front to back.
+
+        NSWorkspace has a list too, but it only changes while the program shows a window
+        of its own, which `openfall mcp` does not.
+        """
+        options = (
+            Quartz.kCGWindowListOptionAll | Quartz.kCGWindowListExcludeDesktopElements
+        )
+        rows = Quartz.CGWindowListCopyWindowInfo(options, Quartz.kCGNullWindowID) or ()
+        processes = dict.fromkeys(
+            int(row[Quartz.kCGWindowOwnerPID]) for row in rows
+            if row[Quartz.kCGWindowLayer] == 0
+        )
+        found = NSRunningApplication.runningApplicationWithProcessIdentifier_
+        apps = [found(process) for process in processes]
+        return [app for app in apps if app is not None and app.activationPolicy() == 0]
+
     def windows(self) -> list[Window]:
         _require_access()
-        workspace = NSWorkspace.sharedWorkspace()
-        front = workspace.frontmostApplication()
-        front_id = front.processIdentifier() if front else 0
-        running = [
-            app for app in workspace.runningApplications() if app.activationPolicy() == 0
-        ]
+        focus = _get(AX.AXUIElementCreateSystemWide(), "AXFocusedApplication")
+        front_id = AX.AXUIElementGetPid(focus, None)[1] if focus is not None else 0
+        running = self._running()
         running.sort(key=lambda app: app.processIdentifier() != front_id)
         result = []
         for app in running:
@@ -205,9 +221,8 @@ class MacDesktop(Desktop):
             AX.AXUIElementSetAttributeValue(element, "AXMinimized", False)
         AX.AXUIElementPerformAction(element, "AXRaise")
         AX.AXUIElementSetAttributeValue(element, "AXMain", True)
-        for app in NSWorkspace.sharedWorkspace().runningApplications():
-            if app.processIdentifier() == window.process:
-                app.activateWithOptions_(NSApplicationActivateIgnoringOtherApps)
+        app = AX.AXUIElementCreateApplication(window.process)
+        AX.AXUIElementSetAttributeValue(app, "AXFrontmost", True)
         time.sleep(0.2)
 
     def set_state(self, window: Window, state: str) -> None:

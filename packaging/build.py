@@ -10,6 +10,7 @@ import shutil
 import subprocess
 import sys
 import sysconfig
+import time
 from importlib import metadata
 from pathlib import Path
 
@@ -108,10 +109,16 @@ def pack_macos() -> None:
     (folder / "Applications").symlink_to("/Applications")
     kind = "apple-silicon" if ARM else "intel"
     image = DIST / f"OpenFall-macos-{kind}.dmg"
-    run(
+    command = (
         "hdiutil", "create", "-volname", "OpenFall", "-srcfolder", folder, "-ov",
         "-format", "UDZO", image,
     )
+    for _ in range(4):
+        try:
+            return run(*command)
+        except subprocess.CalledProcessError:
+            time.sleep(10)  # "Resource busy", while macOS still scans the new files
+    run(*command)
 
 
 def pack_linux() -> None:

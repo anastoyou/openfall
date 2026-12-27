@@ -7,7 +7,7 @@ name: Build
 on:
   push:
     branches: [main]
-    paths-ignore: ["site/**", "docs/**", "*.md"]
+    paths-ignore: ["site/**", "docs/**", "*.md", ".github/workflows/pages.yml"]
   pull_request:
   workflow_dispatch:
 
@@ -74,7 +74,6 @@ jobs:
           echo "::error title=End of the log::$(cat end.txt)"
 
   package:
-    needs: test
     strategy:
       fail-fast: false
       matrix:
@@ -173,7 +172,7 @@ jobs:
           compression-level: 0
 
   publish:
-    needs: [package, android]
+    needs: [test, package, android]
     if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
     runs-on: ubuntu-24.04
     permissions:

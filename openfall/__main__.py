@@ -109,8 +109,14 @@ def run_doctor() -> int:
             line(True, name, check())
         except (ToolError, OSError) as exc:
             line(False, name, exc)
-    included = resource("bin", tunnel.program_name()).exists()
-    line(True, "Tunnel", "included" if included else "downloaded when first used")
+    included = resource("bin", tunnel.program_name())
+    if included.exists():
+        try:
+            line(True, "Tunnel", f"included, {desktop.program(str(included), '--version')}")
+        except (ToolError, OSError) as exc:
+            line(False, "Tunnel", exc)
+    else:
+        line(True, "Tunnel", "downloaded when first used")
     return 0
 
 

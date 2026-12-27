@@ -156,6 +156,7 @@ def test_controls_a_mac_window(registry, screen, tmp_path):
 
 def test_mouse(registry, screen):
     before = desktop.cursor()
+    desktop_or_skip(lambda: desktop._place(*before))
     try:
         desktop._place(200, 210)
         time.sleep(0.1)
