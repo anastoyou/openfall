@@ -250,5 +250,5 @@ def test_commands_and_system_state(registry):
     for work in (desktop.apps, desktop.services, desktop.volume):
         try:
             work()
-        except (ToolError, OSError) as exc:  # Build machines have no sound or apps
-            assert not WINDOWS or NEEDS_SCREEN, exc
+        except ToolError as exc:  # Build machines have no speakers
+            assert LINUX or work == desktop.volume, exc

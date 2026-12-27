@@ -13,6 +13,8 @@ if not exist .tools mkdir .tools
 del .tools\uv.zip
 
 :packages
+rem A setting of the user's would contradict --managed-python.
+set "UV_PYTHON_PREFERENCE="
 rem Quick when nothing has changed.
 "%UV%" sync --quiet --frozen --no-dev --inexact --managed-python || goto failed
 if "%~1"=="" (

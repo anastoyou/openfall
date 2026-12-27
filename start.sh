@@ -25,6 +25,7 @@ if [ -z "$uv" ]; then
     uv=.tools/uv
 fi
 
+unset UV_PYTHON_PREFERENCE  # It would contradict --managed-python
 # Quick when nothing has changed.
 "$uv" sync --quiet --frozen --no-dev --inexact --managed-python
 exec .venv/bin/python -m openfall "$@"

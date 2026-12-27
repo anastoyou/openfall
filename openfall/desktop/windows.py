@@ -356,9 +356,13 @@ class WindowsDesktop(Desktop):
 
     @staticmethod
     def _speakers() -> Any:
+        from comtypes import COMError
         from pycaw.pycaw import AudioUtilities
 
-        device = AudioUtilities.GetSpeakers()
+        try:
+            device = AudioUtilities.GetSpeakers()
+        except COMError:
+            device = None
         if device is None:
             raise ToolError("No speakers were found.")
         return device.EndpointVolume
