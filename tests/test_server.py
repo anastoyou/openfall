@@ -132,10 +132,10 @@ def test_the_engine_and_what_is_missing_are_reported(server):
 
 
 def test_tools_are_closed_to_others(server):
-    message = {"jsonrpc": "2.0", "id": 1, "method": "tools/list"}
     for value in ("", "Bearer ", "Bearer wrong", f"Bearer {server.service.token}"):
         headers = {"Authorization": value}
-        assert request(server, "POST", "/mcp", message, headers)[0] == 401
+        # Without a body, because the refusal comes before the server reads one
+        assert request(server, "POST", "/mcp", None, headers)[0] == 401
 
 
 def test_a_second_start_and_quit_reach_the_window(server, monkeypatch):

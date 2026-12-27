@@ -81,6 +81,11 @@ class Desktop:
     def prepare(self) -> None:
         """Called once, before any window opens."""
 
+    def require_screen(self) -> None:
+        """Refuse to take a picture that the system would leave empty."""
+        if self.limits:
+            raise ToolError(self.limits)
+
     def _missing(self, what: str) -> ToolError:
         return ToolError(f"{what} is not available on {self.name}.")
 

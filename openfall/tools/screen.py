@@ -22,8 +22,7 @@ _last_area: dict[str, int] | None = None
 
 def grab(area: dict[str, int] | None = None, monitor: int = 1) -> tuple[Any, Any, int]:
     """The picture of an area or monitor, the area itself, and how many monitors."""
-    if desktop.limits:
-        raise ToolError(desktop.limits)
+    desktop.require_screen()
     try:
         with mss.MSS() as capture:
             count = len(capture.monitors) - 1

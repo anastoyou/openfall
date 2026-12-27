@@ -130,7 +130,7 @@ def test_arranges_a_real_window(registry, sample):
 
 
 @pytest.mark.skipif(sys.platform != "darwin", reason="Only for macOS")
-def test_controls_a_mac_window(registry, screen, tmp_path):
+def test_controls_a_mac_window(registry, tmp_path):
     import ApplicationServices
 
     if not ApplicationServices.AXIsProcessTrusted():

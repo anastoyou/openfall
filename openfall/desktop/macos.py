@@ -66,6 +66,11 @@ NOT_ALLOWED = (
     "macOS has not allowed this yet. Ask the user to turn on OpenFall in System "
     "Settings > Privacy & Security > Accessibility, then start OpenFall again."
 )
+NO_PICTURES = (
+    "macOS has not allowed pictures of the screen yet. Ask the user to turn on OpenFall "
+    "in System Settings > Privacy & Security > Screen & System Audio Recording, then "
+    "start OpenFall again."
+)
 
 
 def _get(element: Any, attribute: str) -> Any:
@@ -122,6 +127,11 @@ class MacDesktop(Desktop):
         super().__init__()
         self._elements: dict[int, Any] = {}  # Windows, by the numbers given to them
         self._next = 1
+
+    def require_screen(self) -> None:
+        if not Quartz.CGPreflightScreenCaptureAccess():
+            Quartz.CGRequestScreenCaptureAccess()  # macOS asks the user, but only once
+            raise ToolError(NO_PICTURES)
 
     # Apps, files and commands
 

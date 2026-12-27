@@ -57,8 +57,12 @@ jobs:
           xvfb-run -a -s "-screen 0 1280x800x24" dbus-run-session -- sh -c '
             openbox & sleep 1; uv run pytest -rs --durations=8 -n auto --dist loadfile' 2>&1 | tee -a run.log
       - name: Test
-        if: runner.os != 'Linux'
+        if: runner.os == 'Windows'
         run: uv run pytest -rs --durations=8 -n auto --dist loadfile 2>&1 | tee -a run.log
+      # One after the other. In parallel, each picture of the screen took 30 seconds
+      - name: Test
+        if: runner.os == 'macOS'
+        run: uv run pytest -rs --durations=8 2>&1 | tee -a run.log
       - name: Start from source on a computer without uv
         if: runner.os != 'Windows'
         run: env PATH=/usr/bin:/bin:/usr/sbin:/sbin sh ./start.sh doctor 2>&1 | tee -a run.log
@@ -112,7 +116,7 @@ jobs:
         run: |
           sudo apt-get install -qy ./dist/OpenFall-linux-amd64.deb
           xvfb-run -a -s "-screen 0 1280x800x24" sh -c '
-            openbox & sleep 1; uv run --no-sync python packaging/check.py openfall' 2>&1 | tee -a run.log
+            openbox & sleep 1; uv run --no-sync python packaging/check.py /usr/bin/openfall' 2>&1 | tee -a run.log
       - name: Try the installer
         if: runner.os == 'Windows'
         run: |
