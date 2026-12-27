@@ -195,6 +195,39 @@ def test_clipboard(registry):
         desktop.write_clipboard(before)
 
 
+@pytest.mark.skipif(not WINDOWS, reason="Only Windows locks the clipboard")
+def test_waits_for_a_clipboard_in_use(monkeypatch):
+    import pywintypes
+
+    from openfall.desktop import windows
+
+    class Clipboard:
+        text, busy, is_open = "", 3, False
+
+        def OpenClipboard(self):
+            if self.busy:
+                self.busy -= 1
+                raise pywintypes.error(5, "OpenClipboard", "Access is denied.")
+            self.is_open = True
+
+        def CloseClipboard(self):
+            self.is_open = False
+
+        def EmptyClipboard(self):
+            assert self.is_open
+
+        def SetClipboardData(self, _, text):
+            self.text = text
+
+    clipboard = Clipboard()
+    monkeypatch.setattr(windows, "win32clipboard", clipboard)
+    desktop.write_clipboard("copied")
+    assert clipboard.text == "copied" and not clipboard.is_open
+    clipboard.busy = 10**6
+    with pytest.raises(ToolError, match="Another program"):
+        desktop.write_clipboard("again")
+
+
 def desktop_or_skip(work):
     try:
         return work()

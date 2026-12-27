@@ -72,6 +72,7 @@ include = ["openfall", "README.md", "LICENSE"]
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 addopts = "-q"
+faulthandler_timeout = 25  # Shows where a test that hangs is waiting
 
 [tool.ruff]
 line-length = 92

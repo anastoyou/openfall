@@ -91,6 +91,7 @@ def _launch() -> Any:
     options = {
         "headless": os.environ.get("OPENFALL_HEADLESS") == "1",
         "no_viewport": True,
+        "env": child_environment(),
     }
     folder = str(data_dir() / profile)
     for channel in [*channels, None]:

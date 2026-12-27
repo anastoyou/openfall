@@ -9,6 +9,7 @@ import time
 import winreg
 from collections import deque
 from collections.abc import Iterator
+from contextlib import contextmanager
 from ctypes import wintypes
 from typing import Any
 
@@ -398,22 +399,33 @@ class WindowsDesktop(Desktop):
     def open_settings(self, page: str) -> None:
         os.startfile("ms-settings:" + self.settings_pages[page])
 
-    def read_clipboard(self) -> str:
-        win32clipboard.OpenClipboard()
+    @contextmanager
+    def _clipboard(self) -> Iterator[None]:
+        """Other programs, such as the clipboard history, can hold it for a moment."""
+        deadline = time.monotonic() + 2
+        while True:
+            try:
+                win32clipboard.OpenClipboard()
+                break
+            except pywintypes.error as exc:
+                if time.monotonic() > deadline:
+                    raise ToolError("Another program is using the clipboard.") from exc
+                time.sleep(0.02)
         try:
-            if not win32clipboard.IsClipboardFormatAvailable(win32con.CF_UNICODETEXT):
-                return ""
-            return win32clipboard.GetClipboardData(win32con.CF_UNICODETEXT)
+            yield
         finally:
             win32clipboard.CloseClipboard()
 
+    def read_clipboard(self) -> str:
+        with self._clipboard():
+            if not win32clipboard.IsClipboardFormatAvailable(win32con.CF_UNICODETEXT):
+                return ""
+            return win32clipboard.GetClipboardData(win32con.CF_UNICODETEXT)
+
     def write_clipboard(self, text: str) -> None:
-        win32clipboard.OpenClipboard()
-        try:
+        with self._clipboard():
             win32clipboard.EmptyClipboard()
             win32clipboard.SetClipboardData(win32con.CF_UNICODETEXT, text)
-        finally:
-            win32clipboard.CloseClipboard()
 
     def services(self) -> list[dict[str, str]]:
         import win32service

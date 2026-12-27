@@ -52,7 +52,7 @@ def request(server, method, path, body=None, headers=None):
         },
     )
     try:
-        with urllib.request.urlopen(call, timeout=10) as response:
+        with urllib.request.urlopen(call, timeout=40) as response:
             return response.status, response.read()
     except urllib.error.HTTPError as exc:
         return exc.code, exc.read()

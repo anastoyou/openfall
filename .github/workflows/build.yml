@@ -55,10 +55,10 @@ jobs:
           XDG_SESSION_TYPE: x11
         run: |
           xvfb-run -a -s "-screen 0 1280x800x24" dbus-run-session -- sh -c '
-            openbox & sleep 1; uv run pytest -rs -n auto --dist loadfile' 2>&1 | tee -a run.log
+            openbox & sleep 1; uv run pytest -rs --durations=8 -n auto --dist loadfile' 2>&1 | tee -a run.log
       - name: Test
         if: runner.os != 'Linux'
-        run: uv run pytest -rs -n auto --dist loadfile 2>&1 | tee -a run.log
+        run: uv run pytest -rs --durations=8 -n auto --dist loadfile 2>&1 | tee -a run.log
       - name: Start from source on a computer without uv
         if: runner.os != 'Windows'
         run: env PATH=/usr/bin:/bin:/usr/sbin:/sbin sh ./start.sh doctor 2>&1 | tee -a run.log
@@ -67,11 +67,8 @@ jobs:
         shell: cmd
         run: call .\start.bat doctor
       - name: Show the end of the log on the summary page
-        if: failure()
-        run: |
-          touch run.log
-          tail -n 90 run.log | perl -0pe 's/%/%25/g; s/\r//g; s/\n/%0A/g' > end.txt
-          echo "::error title=End of the log::$(cat end.txt)"
+        if: ${{ !cancelled() }}
+        run: bash .github/show-log.sh "${{ job.status }}"
 
   package:
     strategy:
@@ -123,11 +120,8 @@ jobs:
           uv run --no-sync python packaging/check.py \
             "$LOCALAPPDATA/Programs/OpenFall/openfall-cli.exe" --no-browser 2>&1 | tee -a run.log
       - name: Show the end of the log on the summary page
-        if: failure()
-        run: |
-          touch run.log
-          tail -n 90 run.log | perl -0pe 's/%/%25/g; s/\r//g; s/\n/%0A/g' > end.txt
-          echo "::error title=End of the log::$(cat end.txt)"
+        if: ${{ !cancelled() }}
+        run: bash .github/show-log.sh "${{ job.status }}"
       - uses: actions/upload-artifact@v7
         with:
           name: ${{ matrix.name }}
