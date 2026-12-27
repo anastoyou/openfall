@@ -1,0 +1,139 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>OpenFall</title>
+  <link rel="icon" href="/web/icon.png">
+  <link rel="stylesheet" href="/web/app.css">
+  <script src="/web/common.js" defer></script>
+  <script src="/web/app.js" defer></script>
+</head>
+<body>
+  <aside id="sidebar">
+    <div class="brand"><img class="mark" src="/web/icon.png" alt=""> OpenFall</div>
+    <button id="new-chat" class="wide">New chat</button>
+    <nav id="chats" aria-label="Chats"></nav>
+    <button id="open-phone" class="wide" hidden>Phone &amp; remote</button>
+    <button id="open-settings" class="wide quiet">Settings</button>
+  </aside>
+
+  <main>
+    <header>
+      <button id="menu" class="quiet" aria-label="Show chats">☰</button>
+      <span id="status" role="status">Ready</span>
+      <button id="to-flyout" class="quiet" title="Small window above other apps" hidden>Mini window</button>
+      <label class="switch" title="Keep talking in a small window above other apps">
+        <input type="checkbox" id="hands-free"> Hands-free
+      </label>
+    </header>
+
+    <section id="messages" aria-live="polite"></section>
+
+    <div id="approvals"></div>
+    <div id="notice" role="alert" hidden></div>
+
+    <form id="composer">
+      <button type="button" id="mic" class="round" aria-label="Speak" title="Speak">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 15a3 3 0 0 0 3-3V6a3 3 0 0 0-6 0v6a3 3 0 0 0 3 3Zm6-3a6 6 0 0 1-12 0M12 18v3"/></svg>
+      </button>
+      <textarea id="input" rows="1" aria-label="Message"
+        placeholder="Tell your computer what to do"></textarea>
+      <button id="send" class="round primary" aria-label="Send" title="Send">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 19V5m-6 6 6-6 6 6"/></svg>
+      </button>
+      <button type="button" id="stop" class="danger" title="Ctrl+Alt+Q" hidden>Stop</button>
+    </form>
+  </main>
+
+  <section id="flyout" title="Double-click for the full window" hidden>
+    <span id="orb" aria-hidden="true"></span>
+    <div id="flyout-words">
+      <strong id="flyout-status"></strong>
+      <span id="flyout-text"></span>
+    </div>
+    <button type="button" id="flyout-mic" class="round" aria-label="Speak">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 15a3 3 0 0 0 3-3V6a3 3 0 0 0-6 0v6a3 3 0 0 0 3 3Zm6-3a6 6 0 0 1-12 0M12 18v3"/></svg>
+    </button>
+    <button type="button" id="flyout-stop" class="round danger" aria-label="Stop" title="Stop" hidden>
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 7h10v10H7z"/></svg>
+    </button>
+  </section>
+
+  <dialog id="phone">
+    <div id="phone-details" class="phone-card"></div>
+    <div class="actions"><button type="button" id="close-phone">Close</button></div>
+  </dialog>
+
+  <dialog id="settings">
+    <form id="settings-form">
+      <h2>Settings</h2>
+
+      <h3>AI service</h3>
+      <label>Service <select name="provider"></select></label>
+      <label>Model
+        <input name="model" list="models" autocomplete="off">
+        <datalist id="models"></datalist>
+      </label>
+      <details>
+        <summary>Key and address</summary>
+        <label id="base-url-row">Service address
+          <input name="base_url" type="url" placeholder="Leave empty for the usual address">
+        </label>
+        <div id="keys"></div>
+      </details>
+      <button type="button" id="test-connection">Save and test connection</button>
+      <p id="test-result" role="status"></p>
+      <p class="privacy">
+        <strong>Privacy:</strong> your messages, screenshots and the content of files
+        the assistant reads go to the AI service above. With Ollama they stay on this
+        computer. Voice recordings go to Google's free speech service, and replies read
+        aloud to Microsoft's online voice service. OpenFall itself collects nothing.
+      </p>
+
+      <h3>Permissions</h3>
+      <label>Ask before
+        <select name="permission_mode">
+          <option value="allow_all">Never: full control</option>
+          <option value="ask_sensitive">Risky actions</option>
+          <option value="ask_changes">Every change</option>
+        </select>
+      </label>
+      <label>Most steps in one task
+        <input name="max_steps" type="number" min="1" max="1000" required>
+      </label>
+
+      <h3>Phone and remote access</h3>
+      <label class="switch">
+        <input type="checkbox" name="phone_access"> Let connected phones and browsers control this computer
+      </label>
+
+      <h3>Voice</h3>
+      <label>I speak
+        <select name="language"></select>
+      </label>
+      <label class="switch">
+        <input type="checkbox" name="speak_replies"> Read replies aloud
+      </label>
+      <label>Voice <select name="voice"></select></label>
+      <button type="button" id="try-voice">Hear this voice</button>
+
+      <h3>Scheduled tasks</h3>
+      <ul id="schedules" class="saved"></ul>
+
+      <h3>What OpenFall remembers</h3>
+      <ul id="memories" class="saved"></ul>
+      <p id="plugin-errors"></p>
+
+      <h3>About</h3>
+      <p id="about"></p>
+      <button type="button" id="quit" class="danger">Quit OpenFall</button>
+
+      <div class="actions">
+        <button type="button" id="close-settings">Cancel</button>
+        <button class="primary">Save</button>
+      </div>
+    </form>
+  </dialog>
+</body>
+</html>

@@ -1,0 +1,53 @@
+# Contributing
+
+Bug reports, ideas and pull requests are welcome. For a larger change, open an issue first
+so we can agree on the direction.
+
+## Set up
+
+Install [uv](https://docs.astral.sh/uv/), then:
+
+```
+uv sync
+uv run openfall                              # the app
+uv run pytest -n auto --dist loadfile        # the tests
+uv run ruff check openfall tests packaging
+uv run python -m tests.try_interface         # the interface with a scripted AI
+```
+
+The tests use no AI and none of your data. On a real desktop some of them open a small
+window and move the mouse for a moment. On Linux they need `python3-gi` and
+`gir1.2-gtk-3.0`, and are skipped without them.
+
+[How OpenFall works](docs/architecture.md) shows where things are.
+
+## Guidelines
+
+- Keep it simple: no setting where a good default will do, and no new dependency for
+  something small.
+- Anything hard to undo needs `Risk.SENSITIVE`.
+- Messages say what happened and what to do next, in plain words.
+- A feature for one system needs a clear message on the others.
+
+## Builds and releases
+
+Every push to `main` is tested and built for all systems. The results go to the
+[nightly release](https://github.com/anastoyou/openfall/releases/tag/nightly). To publish a
+new version, change the number in `openfall/__init__.py` and push.
+
+Build a package for your own system with:
+
+```
+uv run --group package python packaging/build.py
+```
+
+**Android key (optional).** Without a key of its own, each build of the phone app is signed
+with a new test key, so phones have to uninstall the old one before an update. To avoid
+that, create a key once and keep it safe:
+
+```
+keytool -genkeypair -keystore openfall.jks -alias openfall -keyalg RSA -validity 10000
+```
+
+Then add two repository secrets: `ANDROID_KEYSTORE_BASE64` with the file in Base64, and
+`ANDROID_KEYSTORE_PASSWORD`.

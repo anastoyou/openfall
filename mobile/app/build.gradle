@@ -1,0 +1,47 @@
+plugins {
+    id "com.android.application" version "8.8.2"
+}
+
+// The phone app has the same version as the computer's.
+def openfall = file("../../openfall/__init__.py").text =~ /__version__ = "(.+?)"/
+def keystore = System.getenv("ANDROID_KEYSTORE")
+
+android {
+    namespace "com.openfall.app"
+    compileSdk 35
+
+    defaultConfig {
+        applicationId "com.openfall.app"
+        minSdk 26
+        targetSdk 35
+        versionCode((System.getenv("GITHUB_RUN_NUMBER") ?: "1").toInteger())
+        versionName openfall[0][1]
+    }
+    signingConfigs {
+        if (keystore) {
+            release {
+                storeFile file(keystore)
+                storePassword System.getenv("ANDROID_KEYSTORE_PASSWORD")
+                keyAlias System.getenv("ANDROID_KEY_ALIAS") ?: "openfall"
+                keyPassword System.getenv("ANDROID_KEYSTORE_PASSWORD")
+            }
+        }
+    }
+    buildTypes {
+        release {
+            // Without a key of your own, the APK gets a test key and cannot be updated in
+            // place by one that was built elsewhere.
+            signingConfig keystore ? signingConfigs.release : signingConfigs.debug
+        }
+    }
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_17
+        targetCompatibility JavaVersion.VERSION_17
+    }
+}
+
+dependencies {
+    implementation "com.journeyapps:zxing-android-embedded:4.3.0"
+    // The scanner needs this but does not bring it along.
+    implementation "androidx.core:core:1.13.1"
+}

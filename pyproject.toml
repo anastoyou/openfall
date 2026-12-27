@@ -1,0 +1,81 @@
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[project]
+name = "openfall"
+dynamic = ["version"]
+description = "Open-source voice and chat assistant that operates your computer. No setup, no key."
+readme = "README.md"
+license = "MIT"
+license-files = ["LICENSE"]
+requires-python = ">=3.11"
+keywords = ["assistant", "computer-use", "automation", "voice", "mcp", "claude-code"]
+classifiers = [
+    "Environment :: MacOS X",
+    "Environment :: Win32 (MS Windows)",
+    "Environment :: X11 Applications",
+    "Operating System :: MacOS",
+    "Operating System :: Microsoft :: Windows",
+    "Operating System :: POSIX :: Linux",
+    "Programming Language :: Python :: 3",
+]
+dependencies = [
+    "edge-tts",
+    "fastapi",
+    "httpx",
+    "keyring",
+    "mss>=10",
+    "openai",
+    "pillow",
+    "playwright",
+    "psutil",
+    "pydantic>=2",
+    "segno",
+    "send2trash",
+    "sounddevice",
+    "SpeechRecognition",
+    "uvicorn",
+    "websockets",
+    "pywebview; sys_platform != 'linux'",
+    # Windows
+    "comtypes; sys_platform == 'win32'",
+    "pycaw; sys_platform == 'win32'",
+    "pywin32; sys_platform == 'win32'",
+    "pywinauto; sys_platform == 'win32'",
+    "screen-brightness-control; sys_platform == 'win32'",
+    # macOS
+    "pyobjc-framework-ApplicationServices; sys_platform == 'darwin'",
+    "pyobjc-framework-Cocoa; sys_platform == 'darwin'",
+    "pyobjc-framework-Quartz; sys_platform == 'darwin'",
+    # Linux
+    "jeepney; sys_platform == 'linux'",
+    "python-xlib; sys_platform == 'linux'",
+]
+
+[project.scripts]
+openfall = "openfall.__main__:main"
+
+[dependency-groups]
+dev = ["pytest", "pytest-xdist", "ruff"]
+package = ["pyinstaller"]
+
+[tool.hatch.version]
+path = "openfall/__init__.py"
+
+[tool.hatch.build.targets.wheel]
+packages = ["openfall"]
+
+[tool.hatch.build.targets.sdist]
+include = ["openfall", "README.md", "LICENSE"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-q"
+
+[tool.ruff]
+line-length = 92
+target-version = "py311"
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "B", "UP"]

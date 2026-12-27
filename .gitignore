@@ -1,0 +1,15 @@
+.tools/
+.venv/
+__pycache__/
+*.pyc
+.pytest_cache/
+.ruff_cache/
+*.log
+build/
+dist/
+openfall/bin/
+mobile/.gradle/
+mobile/local.properties
+*.jks
+*.keystore
+.env

@@ -1,0 +1,34 @@
+"""What the server can ask of a window."""
+
+from __future__ import annotations
+
+from collections.abc import Callable
+from typing import Any
+
+
+class NoWindow:
+    """Used when the interface runs without the desktop app, as in the tests."""
+
+    can_float = False
+    send: Callable[[dict[str, Any]], None] = staticmethod(lambda event: None)
+
+    def run(self, new_url: Callable[[], str], debug: bool) -> None:
+        """Show the interface and wait until the user quits."""
+
+    def show(self) -> None:
+        pass
+
+    def quit(self) -> None:
+        pass
+
+    def attention(self, needed: bool) -> None:
+        """Stay visible while a question waits for the user."""
+
+    def set_flyout(self, on: bool) -> None:
+        pass
+
+    def drag(self) -> None:
+        pass
+
+    def step_aside(self, x: int, y: int) -> None:
+        pass

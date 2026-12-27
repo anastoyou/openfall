@@ -1,0 +1,273 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>OpenFall: tell your computer what to do</title>
+  <meta name="description" content="Free, open-source assistant that operates your Windows, Mac or Linux computer when you type or speak. No setup: it uses the AI you already have.">
+  <meta property="og:title" content="OpenFall">
+  <meta property="og:description" content="Tell your computer what to do. Free, open source, no setup.">
+  <meta property="og:image" content="https://anastoyou.github.io/openfall/app-light.png">
+  <link rel="icon" href="icon.png">
+  <style>
+    :root {
+      color-scheme: light dark;
+      --blue: #2456d6;
+      --deep: #1b44ae;
+      --ball: #ffd166;
+      --bg: light-dark(#ffffff, #12151c);
+      --panel: light-dark(#edf1fb, #1b202b);
+      --ink: light-dark(#141a2a, #e8ebf2);
+      --soft: light-dark(#4b5570, #a9b3c7);
+      --link: light-dark(#2456d6, #8fb0ff);
+      --line: light-dark(#d3dbee, #313849);
+    }
+    * { box-sizing: border-box; min-width: 0; }
+    html { scroll-behavior: smooth; }
+    body {
+      margin: 0; background: var(--bg); color: var(--ink); overflow-x: clip;
+      font: 17px/1.55 system-ui, "Segoe UI", Roboto, sans-serif;
+    }
+    img { max-width: 100%; height: auto; display: block; }
+    a { color: var(--link); }
+    h1, h2, h3, p, ul, ol { margin: 0; }
+    h1 { font-size: clamp(38px, 6vw, 64px); line-height: 1.04; letter-spacing: -.025em; }
+    h2 { font-size: clamp(27px, 3.4vw, 38px); line-height: 1.12; letter-spacing: -.015em; }
+    h3 { font-size: 19px; }
+    :focus-visible { outline: 3px solid var(--ball); outline-offset: 3px; border-radius: 6px; }
+    .band { padding: clamp(48px, 7vw, 96px) max(5vw, 18px); }
+    .wide { max-width: 1160px; margin: auto; }
+
+    .hero {
+      background: linear-gradient(var(--blue) calc(100% - clamp(70px, 14vw, 190px)), var(--bg) 0);
+      color: #fff; position: relative; overflow: hidden; padding-top: 0; padding-bottom: 40px;
+    }
+    .hero a { color: #fff; }
+    nav { display: flex; align-items: center; gap: 24px; min-height: 72px; }
+    nav strong { font-size: 20px; margin-right: auto; }
+    nav a { text-decoration: none; padding: 10px 0; }
+    nav a:hover { text-decoration: underline; }
+    .ring { position: absolute; right: -90px; top: -60px; width: min(56vw, 660px); }
+    .pitch { position: relative; max-width: 620px; padding: clamp(36px, 7vw, 92px) 0 48px; display: grid; gap: 22px; }
+    .pitch p { font-size: 20px; line-height: 1.5; }
+    .buttons { display: flex; flex-wrap: wrap; gap: 12px; }
+    .button {
+      display: inline-flex; align-items: center; min-height: 52px; padding: 0 26px;
+      border-radius: 26px; font-weight: 600; text-decoration: none;
+    }
+    .hero .main { background: #fff; color: #1b3f9e; }
+    .hero .other { border: 2px solid #ffffff88; }
+    .button:hover { filter: brightness(.94); }
+    .shot { position: relative; }
+    .shot img { width: min(100%, 960px); border-radius: 14px; box-shadow: 0 24px 60px #0a1f5a66; }
+
+    .say { display: grid; grid-template-columns: minmax(0, 5fr) minmax(0, 7fr); gap: 40px 72px; align-items: start; }
+    .say p { color: var(--soft); margin-top: 14px; }
+    .say ul { list-style: none; padding: 0; display: flex; flex-wrap: wrap; gap: 12px; }
+    .say li {
+      background: var(--panel); padding: 13px 20px; border-radius: 22px 22px 4px 22px;
+      font-size: 18px;
+    }
+
+    .blue { background: light-dark(#edf1fb, #171c29); }
+    .three { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 40px; margin-top: 36px; }
+    .three p { color: var(--soft); margin-top: 8px; }
+
+    .phone { display: grid; grid-template-columns: minmax(0, 1fr) 300px; gap: 72px; align-items: center; }
+    .phone .text { display: grid; gap: 16px; max-width: 580px; }
+    .phone .text p { color: var(--soft); }
+    .phone img { border-radius: 30px; border: 8px solid light-dark(#1c2233, #313849); }
+
+    .files { list-style: none; padding: 0; margin-top: 30px; border-top: 1px solid var(--line); }
+    .files li {
+      display: grid; grid-template-columns: 210px minmax(0, 1fr); gap: 6px 24px;
+      padding: 16px 0; border-bottom: 1px solid var(--line); align-items: baseline;
+    }
+    .files span a { display: inline-block; padding: 5px 0; margin-right: 24px; font-weight: 600; }
+    .notes { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 32px 56px; margin-top: 40px; color: var(--soft); }
+    .notes h3 { color: var(--ink); margin-bottom: 6px; }
+    pre { overflow-x: auto; background: var(--bg); padding: 14px 18px; border-radius: 10px; font-size: 15px; margin: 10px 0 0; color: var(--ink); }
+
+    footer { background: var(--deep); color: #fff; }
+    footer .wide { display: flex; flex-wrap: wrap; gap: 10px 32px; padding: 36px 0; }
+    footer a { color: #fff; padding: 6px 0; }
+    footer p { margin-right: auto; padding: 6px 0; }
+
+    @media (max-width: 860px) {
+      .say, .three, .notes { grid-template-columns: minmax(0, 1fr); }
+      .phone { grid-template-columns: minmax(0, 1fr); gap: 36px; }
+      .phone picture { width: 240px; }
+      .ring { opacity: .5; width: 78vw; }
+      .ball { display: none; }
+      .files li { grid-template-columns: minmax(0, 1fr); }
+    }
+    @media (prefers-reduced-motion: no-preference) {
+      .ball { animation: fall 1s cubic-bezier(.5, 0, .9, .6) both; }
+      @keyframes fall { from { transform: translateY(-86px); } }
+    }
+  </style>
+</head>
+<body>
+  <header class="hero band">
+    <svg class="ring" viewBox="0 0 200 220" fill="none" aria-hidden="true">
+      <path d="M72.5 137.6a55 55 0 1 1 55 0" stroke="#fff" stroke-width="22" stroke-linecap="round" opacity=".2"/>
+      <circle class="ball" cx="100" cy="186" r="15" fill="#ffd166"/>
+    </svg>
+    <div class="wide">
+      <nav>
+        <img src="icon.png" width="40" height="40" alt="">
+        <strong>OpenFall</strong>
+        <a href="#download">Download</a>
+        <a href="https://github.com/anastoyou/openfall">GitHub</a>
+      </nav>
+      <div class="pitch">
+        <h1>Tell your computer what to do</h1>
+        <p>Type it or say it, and OpenFall does it: it opens apps, clicks, types, browses and
+          handles your files. Free, open source, and nothing to set up.</p>
+        <div class="buttons">
+          <a class="button main" id="get" href="#download">Download</a>
+          <a class="button other" href="https://github.com/anastoyou/openfall">See the code</a>
+        </div>
+      </div>
+    </div>
+    <div class="shot wide">
+        <picture>
+          <source srcset="app-dark.png" media="(prefers-color-scheme: dark)">
+          <img src="app-light.png" width="1560" height="1080" alt="An example chat. The request: put the PDFs from my Downloads into a new folder called Invoices. OpenFall finds the files, creates the folder, moves three PDFs and lists them.">
+        </picture>
+    </div>
+  </header>
+
+  <main>
+    <section class="band">
+      <div class="wide say">
+        <div>
+          <h2>Say it the way you would to a person</h2>
+          <p>Speak or type in your own language. Hands-free keeps listening while you work, and
+            replies are read aloud.</p>
+        </div>
+        <ul>
+          <li>Turn the volume down to 30%</li>
+          <li>Which of these windows is using so much memory?</li>
+          <li>Rename these photos by the date they were taken</li>
+          <li>Fill in this form with the details from the open PDF</li>
+          <li>Every morning at 8, open my mail and calendar</li>
+          <li>Tell me when the download is done</li>
+        </ul>
+      </div>
+    </section>
+
+    <section class="band blue">
+      <div class="wide">
+        <h2>Uses what you already have</h2>
+        <div class="three">
+          <div>
+            <h3>Your own AI</h3>
+            <p>If Claude Code is installed and signed in, OpenFall just works. It also finds API
+              keys for Anthropic, OpenAI, Gemini and OpenRouter, and local models in Ollama.
+              Without any of these, it offers to install Claude Code.</p>
+          </div>
+          <div>
+            <h3>Nobody in between</h3>
+            <p>There is no OpenFall account or server, and it collects nothing. It never sees
+              your AI login. What the assistant reads goes to the AI you use.</p>
+          </div>
+          <div>
+            <h3>You decide</h3>
+            <p>It asks before it deletes, sends, buys or runs a command. Press Ctrl+Alt+Q to
+              stop it at once, and while you move the mouse, it waits.</p>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section class="band">
+      <div class="wide phone">
+        <div class="text">
+          <h2>Your computer, from your phone</h2>
+          <p>Choose Phone &amp; remote and scan the QR code. Then chat, speak, watch the screen
+            and tap on it, from any network. Any browser works too.</p>
+          <p>On an iPhone you only need the camera. Android can use the browser or the small
+            OpenFall app.</p>
+          <p>The connection runs through an included Cloudflare tunnel, without an account. A
+            connected phone can do everything you can, so keep the code to yourself. Each code
+            works once.</p>
+        </div>
+        <picture>
+          <source srcset="phone-dark.png" media="(prefers-color-scheme: dark)">
+          <img src="phone-light.png" width="720" height="1400" alt="The same chat on a phone, with buttons for Chat and Screen">
+        </picture>
+      </div>
+    </section>
+
+    <section class="band blue" id="download">
+      <div class="wide">
+        <h2>Download</h2>
+        <ul class="files">
+          <li><strong>Windows 10 and 11</strong>
+            <span><a href="https://github.com/anastoyou/openfall/releases/latest/download/OpenFall-windows-setup.exe">Installer</a>
+              <a href="https://github.com/anastoyou/openfall/releases/latest/download/OpenFall-windows.zip">Zip</a></span></li>
+          <li><strong>macOS 14 or newer</strong>
+            <span><a href="https://github.com/anastoyou/openfall/releases/latest/download/OpenFall-macos-apple-silicon.dmg">Apple silicon</a>
+              <a href="https://github.com/anastoyou/openfall/releases/latest/download/OpenFall-macos-intel.dmg">Intel</a></span></li>
+          <li><strong>Linux, x64</strong>
+            <span><a href="https://github.com/anastoyou/openfall/releases/latest/download/OpenFall-linux-amd64.deb">.deb</a>
+              <a href="https://github.com/anastoyou/openfall/releases/latest/download/OpenFall-linux-amd64.tar.gz">.tar.gz</a></span></li>
+          <li><strong>Android 8 or newer</strong>
+            <span><a href="https://github.com/anastoyou/openfall/releases/latest/download/OpenFall-android.apk">APK</a></span></li>
+        </ul>
+        <div class="notes">
+          <div>
+            <h3>Your system will warn you once</h3>
+            <p>The files are not signed with a paid certificate. On Windows, choose More info,
+              then Run anyway. On a Mac, open the app once, then choose Open Anyway in System
+              Settings under Privacy &amp; Security.</p>
+          </div>
+          <div>
+            <h3>On Linux, X11 works best</h3>
+            <p>Wayland does not let apps control each other. Chat, files, commands and the
+              browser still work there. For the rest, choose an Xorg session at login.</p>
+          </div>
+          <div>
+            <h3>Only want the tools?</h3>
+            <p>All 60 work in Claude Code and other programs that speak MCP.</p>
+            <pre>claude mcp add openfall -- openfall mcp</pre>
+          </div>
+          <div>
+            <h3>Before you trust it</h3>
+            <p>An AI can make mistakes or be tricked by text on a page. Read
+              <a href="https://github.com/anastoyou/openfall/blob/main/SECURITY.md">what protects
+              you and what does not</a>.</p>
+          </div>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <footer class="band" style="padding-block: 0">
+    <div class="wide">
+      <p>MIT license. Not affiliated with Anthropic or Cloudflare.</p>
+      <a href="https://github.com/anastoyou/openfall">GitHub</a>
+      <a href="https://github.com/anastoyou/openfall/issues">Report a problem</a>
+      <a href="https://github.com/anastoyou/openfall/releases">All versions</a>
+    </div>
+  </footer>
+
+  <script>
+    {
+      const files = 'https://github.com/anastoyou/openfall/releases/latest/download/';
+      const agent = navigator.userAgent;
+      const button = document.getElementById('get');
+      // Macs do not tell which processor they have, so they get the list.
+      const [name, file] =
+        /Android/.test(agent) ? ['Android', 'OpenFall-android.apk']
+          : /iPhone|iPad/.test(agent) ? []
+            : /Windows/.test(agent) ? ['Windows', 'OpenFall-windows-setup.exe']
+              : /Mac/.test(agent) ? ['Mac']
+                : /Linux/.test(agent) ? ['Linux'] : [];
+      if (name) button.textContent = `Download for ${name}`;
+      if (file) button.href = files + file;
+    }
+  </script>
+</body>
+</html>
