@@ -98,3 +98,15 @@ def test_the_tunnel_ends_with_the_app(tmp_path):
     process.stdin.close()  # What the system does when the app ends
     process.wait(5)
     assert not sleeper.is_running() or sleeper.status() == psutil.STATUS_ZOMBIE
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="Only Windows opens terminals")
+def test_starts_without_a_terminal(tmp_path):
+    from openfall import background
+
+    code = """import ctypes, sys, fastapi
+window = ctypes.windll.kernel32.GetConsoleWindow()
+open(sys.argv[1], "w").write(f"{window} {sys.prefix}")"""
+    file = tmp_path / "result"
+    assert background.start("-c", code, str(file)).wait(30) == 0
+    assert file.read_text() == f"0 {sys.prefix}"

@@ -18,7 +18,7 @@ set "UV_PYTHON_PREFERENCE="
 rem Quick when nothing has changed.
 "%UV%" sync --quiet --frozen --no-dev --inexact --managed-python || goto failed
 if "%~1"=="" (
-    start "" .venv\Scripts\pythonw.exe -m openfall
+    .venv\Scripts\python.exe -m openfall.background
 ) else (
     .venv\Scripts\python.exe -m openfall %*
 )
