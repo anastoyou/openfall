@@ -56,6 +56,13 @@ Every step sends the chat again, so its size decides the cost. `brain/context.py
 shortens old tool results, sends only the latest screenshots, and replaces old messages with
 a summary when a chat gets long. The saved chat does not change.
 
+## Updates
+
+`update.py` asks GitHub for the newest release and downloads the file for this kind of
+installation. The Windows installer and the .deb package replace the app themselves. For the
+others, the new version is started once with `finish-update`: it waits until the old one has
+ended, takes its place and opens the app. If that fails, the old files come back.
+
 ## Controlling apps
 
 The AI is told to use direct tools first, then the names of buttons and fields, and

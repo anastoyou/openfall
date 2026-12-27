@@ -29,6 +29,13 @@ The files are not signed with a paid certificate, so your system warns you the f
   Recording**, which OpenFall needs to click, type and see the screen.
 - **Android:** allow installing apps from your browser when it asks.
 
+### Updates
+
+OpenFall looks for a new version when it starts and every six hours, and tells you when there
+is one. **Update now** downloads it, checks it and opens the app again. You can turn this off
+or look yourself under **Settings > About**. Versions before 0.2.0 cannot do this, so replace
+them by hand once. On a Mac, allow Accessibility and Screen Recording again after an update.
+
 ## The AI
 
 OpenFall looks for an AI on your computer and uses the first one it finds:
@@ -100,6 +107,7 @@ If `openfall` is not found, give the full path instead:
 | Chat from a phone | ✓ | ✓ | ✓ | ✓ |
 | Buttons and fields by name | ✓ | ✓ | most apps | most apps |
 | Mouse, keyboard, windows, screen | ✓ | ✓ | ✓ | – |
+| Pin the window above other apps | ✓ | ✓ | – | – |
 | Mini window above other apps | ✓ | – | – | – |
 
 Wayland does not let one app control another. Choose an "Xorg" session at login if your

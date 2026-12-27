@@ -24,6 +24,9 @@ GitHub, not in a public issue.
   OpenFall does not read, copy or send its login. API keys you enter are kept in the
   system's password store, not in a file.
 - **Files:** deleting moves items to the trash. Copying and moving never overwrite.
+- **Updates:** nothing is installed until you choose **Update now**. The download has to
+  match the checksum that GitHub lists for it. That protects you from a damaged or swapped
+  file, but not if somebody takes over the project's GitHub account.
 - **Downloads:** the tunnel program is compared with a fixed checksum. Every release lists
   checksums and has a signed record of the build: `gh attestation verify FILE --repo
   anastoyou/openfall`.
@@ -49,6 +52,7 @@ OpenFall, until you turn it off in Settings.
 | Voice recordings | Google's free web speech service, without an account |
 | Replies read aloud | Microsoft's online voice service |
 | Phone and remote access | Cloudflare, only while it is on |
+| Looking for a new version | GitHub, which sees your IP address. Settings can turn it off |
 
 OpenFall itself has no server and collects nothing. The two speech services are free but
 unofficial, so they may change or stop. Chats and saved facts are stored unencrypted on

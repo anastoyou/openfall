@@ -98,6 +98,35 @@ def test_chat_with_approval(server, approved):
     assert [item["type"] for item in items] == ["user", "tool", "reply"]
 
 
+def test_the_window_is_told_about_the_pin_and_tasks(server, monkeypatch):
+    told = []
+    for name in ("pin", "working", "attention"):
+        monkeypatch.setattr(
+            server.service.window, name, lambda on, name=name: told.append((name, on)),
+            raising=False,
+        )
+    settings = {**server.service.settings.model_dump(), "keep_on_top": True}
+    assert request(server, "PUT", "/api/settings", settings)[0] == 200
+    assert Settings.load().keep_on_top
+    while not told:
+        time.sleep(0.01)
+    with events(server) as socket:
+        request(server, "POST", "/api/chat", {"text": "ask for permission"})
+        question = wait_for(socket, "approval")
+        answer = {"id": question["id"], "approved": False}
+        request(server, "POST", "/api/approval", answer)
+        wait_for(socket, "idle")
+    assert told == [
+        ("pin", True), ("working", True), ("attention", True), ("attention", False),
+        ("working", False),
+    ]
+
+
+def test_an_update_that_cannot_be_installed_is_explained(server):
+    status, answer = request(server, "POST", "/api/update")
+    assert status == 409 and b"no new version" in answer
+
+
 def test_stop_withdraws_the_question(server):
     with events(server) as socket:
         request(server, "POST", "/api/chat", {"text": "ask for permission"})

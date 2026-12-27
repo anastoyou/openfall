@@ -41,6 +41,11 @@ Build a package for your own system with:
 uv run --group package python packaging/build.py
 ```
 
+Installed copies update themselves to the newest release, never to a nightly build. A broken
+updater cannot repair itself, so every build lets its own packages do a complete update with
+`packaging/check_update.py`. If you change how that works, keep reading the `plan.json` of
+older versions: they write it, and the new version reads it.
+
 **Android key (optional).** Without a key of its own, each build of the phone app is signed
 with a new test key, so phones have to uninstall the old one before an update. To avoid
 that, create a key once and keep it safe:

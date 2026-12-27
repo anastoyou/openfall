@@ -10,6 +10,7 @@ class NoWindow:
     """Used when the interface runs without the desktop app, as in the tests."""
 
     can_float = False
+    can_pin = False
     send: Callable[[dict[str, Any]], None] = staticmethod(lambda event: None)
 
     def run(self, new_url: Callable[[], str], debug: bool) -> None:
@@ -23,6 +24,12 @@ class NoWindow:
 
     def attention(self, needed: bool) -> None:
         """Stay visible while a question waits for the user."""
+
+    def pin(self, on: bool) -> None:
+        """Keep the window above others, because the user wants it there."""
+
+    def working(self, on: bool) -> None:
+        """Told when a task starts and ends."""
 
     def set_flyout(self, on: bool) -> None:
         pass

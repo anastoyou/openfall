@@ -123,6 +123,34 @@ jobs:
           MSYS_NO_PATHCONV=1 dist/OpenFall-windows-setup.exe /VERYSILENT /SUPPRESSMSGBOXES
           uv run --no-sync python packaging/check.py \
             "$LOCALAPPDATA/Programs/OpenFall/openfall-cli.exe" --no-browser 2>&1 | tee -a run.log
+      # Each kind of installation replaces itself with the package from above
+      - name: Try an update
+        if: runner.os == 'Windows'
+        run: |
+          uv run --no-sync python packaging/check_update.py \
+            dist/OpenFall dist/OpenFall-windows.zip 2>&1 | tee -a run.log
+          uv run --no-sync python packaging/check_update.py \
+            "$LOCALAPPDATA/Programs/OpenFall" dist/OpenFall-windows-setup.exe 2>&1 | tee -a run.log
+      - name: Try an update
+        if: runner.os == 'macOS'
+        run: |
+          uv run --no-sync python packaging/check_update.py \
+            dist/OpenFall.app dist/OpenFall-macos-*.dmg 2>&1 | tee -a run.log
+      - name: Try an update
+        if: runner.os == 'Linux'
+        env:
+          XDG_SESSION_TYPE: x11
+        run: |
+          mkdir "$RUNNER_TEMP/bin"  # Nobody is here to enter a password
+          printf '#!/bin/sh\nexec sudo "$@"\n' > "$RUNNER_TEMP/bin/pkexec"
+          chmod +x "$RUNNER_TEMP/bin/pkexec"
+          export PATH="$RUNNER_TEMP/bin:$PATH"
+          xvfb-run -a -s "-screen 0 1280x800x24" sh -c '
+            openbox & sleep 1
+            uv run --no-sync python packaging/check_update.py \
+              dist/openfall dist/OpenFall-linux-amd64.tar.gz &&
+            uv run --no-sync python packaging/check_update.py \
+              /opt/openfall dist/OpenFall-linux-amd64.deb' 2>&1 | tee -a run.log
       - name: Show the end of the log on the summary page
         if: ${{ !cancelled() }}
         run: bash .github/show-log.sh "${{ job.status }}"

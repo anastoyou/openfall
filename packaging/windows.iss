@@ -35,17 +35,41 @@ Name: desktop; Description: "Put an icon on the desktop"
 
 [Run]
 Filename: "{app}\OpenFall.exe"; Description: "Start OpenFall"; Flags: nowait postinstall skipifsilent
+; After an update that OpenFall has started itself, with the options it had before
+Filename: "{app}\OpenFall.exe"; Parameters: "{param:startagain|}"; Flags: nowait; Check: StartsAgain
 
 [Code]
+function StartsAgain: Boolean;
+begin
+  Result := ExpandConstant('{param:startagain|}') <> '';
+end;
+
+// Windows does not let anybody write to a program that is running.
+function IsRunning(Path: String): Boolean;
+begin
+  Result := False;
+  if FileExists(Path) then
+  try
+    TFileStream.Create(Path, fmOpenReadWrite or fmShareExclusive).Free;
+  except
+    Result := True;
+  end;
+end;
+
 // Close a running OpenFall before its files are replaced or removed.
 procedure QuitApp;
 var
-  Code: Integer;
+  Code, Tries: Integer;
 begin
   if FileExists(ExpandConstant('{app}\openfall-cli.exe')) then
   begin
     Exec(ExpandConstant('{app}\openfall-cli.exe'), 'quit', '', SW_HIDE, ewWaitUntilTerminated, Code);
-    if Code = 0 then Sleep(3000);
+    Tries := 0;
+    while (Tries < 60) and IsRunning(ExpandConstant('{app}\OpenFall.exe')) do
+    begin
+      Sleep(500);
+      Tries := Tries + 1;
+    end;
   end;
 end;
 

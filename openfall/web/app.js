@@ -294,6 +294,18 @@ async function openPhone() {
 $('open-phone').onclick = attempt(openPhone);
 $('close-phone').onclick = () => $('phone').close();
 
+// Keep the window above other apps
+
+function showPin() {
+  const on = state.settings.keep_on_top;
+  $('pin').setAttribute('aria-pressed', on);
+  $('pin').title = on ? 'Stop keeping on top' : 'Keep on top of other windows';
+}
+$('pin').onclick = attempt(async () => {
+  state = await getJson('PUT', 'settings', {...state.settings, keep_on_top: !state.settings.keep_on_top});
+  showPin();
+});
+
 // Flyout: a small window above every other app
 
 let flyout = false;
@@ -327,6 +339,27 @@ $('flyout-stop').onclick = attempt(async () => {
 });
 // In the flyout a pause ends each sentence, so the button only pauses listening.
 $('flyout-mic').onclick = attempt(() => listen(recording === 'listening' ? 'cancel' : 'start'));
+
+// New versions
+
+let putOff = [];
+function showUpdate() {
+  const {version, page, can_install, status, progress, problem} = state.update;
+  $('update').hidden = !status && (!(problem || version) || putOff.includes(problem || version));
+  $('update-text').textContent = status === 'downloading' ? `Downloading OpenFall ${version}: ${progress}%`
+    : status ? 'Installing the update. OpenFall closes and opens again by itself.'
+    : problem || `OpenFall ${version} is available.`;
+  $('update-page').hidden = !page || Boolean(status);
+  if (page) $('update-page').href = page;
+  $('update-now').hidden = !can_install || Boolean(status);
+  $('update-now').textContent = problem ? 'Try again' : 'Update now';
+  $('update-later').hidden = Boolean(status);
+}
+$('update-now').onclick = attempt(() => api('POST', 'update'));
+$('update-later').onclick = () => {
+  putOff = [state.update.version, state.update.problem];
+  showUpdate();
+};
 
 // Live events
 
@@ -396,6 +429,11 @@ const handlers = {
     if (event.nothing_said && $('hands-free').checked && !busy) attempt(() => listen('start'))();
   },
   notice(event) { notice(event.text); },
+  update(event) {
+    if (!state) return;
+    state.update = event;
+    showUpdate();
+  },
   approval(event) {
     showApproval(event);
     if (!flyout) return;
@@ -482,6 +520,10 @@ function connect() {
   socket.onmessage = message => receive(JSON.parse(message.data));
   socket.onclose = () => {
     if (finished) return;
+    if (state.update.status === 'installing') {  // Seen in a browser, where this page stays
+      document.body.replaceChildren(make('p', 'welcome', 'OpenFall opens again after the update. You can close this page.'));
+      return;
+    }
     $('status').textContent = 'Reconnecting…';
     setTimeout(connect, 1500);
   };
@@ -566,7 +608,7 @@ async function openSettings() {
       field.add(new Option(value, value));
     field.value = value;
   }
-  $('test-result').textContent = '';
+  $('test-result').textContent = $('check-result').textContent = '';
   $('plugin-errors').textContent = Object.entries(state.plugin_errors)
     .map(([file, error]) => `Plugin ${file} did not load: ${error}`).join('\n');
   renderProviderFields();
@@ -658,6 +700,17 @@ $('hands-free').onchange = attempt(async event => {
 });
 $('new-chat').onclick = newChat;
 $('open-settings').onclick = attempt(openSettings);
+$('check-update').onclick = async () => {
+  $('check-result').textContent = 'Looking…';
+  try {
+    const {version} = await getJson('POST', 'update/check');
+    putOff = [];
+    showUpdate();
+    $('check-result').textContent = version ? `OpenFall ${version} is available.` : 'This is the newest version.';
+  } catch (error) {
+    $('check-result').textContent = error.message;
+  }
+};
 $('quit').onclick = settingsAttempt(async () => {
   await api('POST', 'quit');
   document.body.replaceChildren(make('p', 'welcome', 'OpenFall is closed. You can close this page.'));
@@ -674,6 +727,9 @@ attempt(async () => {
   }
   await refresh();
   $('to-flyout').hidden = !state.can_float;
+  $('pin').hidden = !state.can_pin;
+  showPin();
+  showUpdate();
   $('open-phone').hidden = !state.phone;
   newChat();
   connect();

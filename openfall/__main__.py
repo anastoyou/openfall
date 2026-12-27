@@ -120,7 +120,16 @@ def run_doctor() -> int:
     return 0
 
 
+def finish_update() -> int:
+    from . import update
+
+    _log_to_file("update.log")
+    return update.finish()
+
+
 def main() -> int:
+    if sys.argv[1:] == ["finish-update"]:  # Only started by the version before this one
+        return finish_update()
     parser = argparse.ArgumentParser(
         prog="openfall", description=__doc__,
         formatter_class=argparse.RawDescriptionHelpFormatter,

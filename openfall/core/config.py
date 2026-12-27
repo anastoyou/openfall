@@ -111,6 +111,8 @@ class Settings(BaseModel):
     speak_replies: bool = True
     voice: str = "en-US-AvaMultilingualNeural"
     phone_access: bool = False
+    keep_on_top: bool = False
+    check_updates: bool = True
 
     @classmethod
     def load(cls, path: Path | None = None) -> Settings:
