@@ -477,7 +477,10 @@ function showPartial(text) {
 function showUsage(event) {
   const about = event.estimated ? 'about ' : '';
   const requests = event.requests === 1 ? '1 AI request' : `${event.requests} AI requests`;
-  append(make('div', 'usage', `${requests} · ${about}${(event.input + event.output).toLocaleString()} tokens`));
+  const reused = event.reused ? `, ${event.reused.toLocaleString()} of them reused` : '';
+  const line = make('div', 'usage', `${requests} · ${about}${(event.input + event.output).toLocaleString()} tokens${reused}`);
+  line.title = 'Reused tokens are parts of the chat that the AI service still had. They cost much less.';
+  append(line);
 }
 
 let lastUsage = null;

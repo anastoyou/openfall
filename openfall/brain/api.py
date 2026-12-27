@@ -26,30 +26,13 @@ from .prompt import system_prompt
 log = logging.getLogger(__name__)
 
 
-def simplify_schema(schema: dict[str, Any]) -> dict[str, Any]:
-    """Drop JSON Schema keywords that some services reject."""
-    result: dict[str, Any] = {}
-    for key, value in schema.items():
-        if key in ("title", "additionalProperties"):
-            continue
-        if key == "properties":
-            # Keys in here are argument names, so all of them are kept.
-            value = {name: simplify_schema(item) for name, item in value.items()}
-        elif isinstance(value, dict) and key != "default":
-            value = simplify_schema(value)
-        elif key in ("anyOf", "allOf", "oneOf"):
-            value = [simplify_schema(item) for item in value]
-        result[key] = value
-    return result
-
-
 def tool_schema(tool: Tool) -> dict[str, Any]:
     return {
         "type": "function",
         "function": {
             "name": tool.name,
             "description": tool.description,
-            "parameters": simplify_schema(tool.parameters()),
+            "parameters": tool.parameters(),
         },
     }
 
@@ -173,6 +156,8 @@ def _add_usage(
     if response.usage and response.usage.prompt_tokens:
         usage.input += response.usage.prompt_tokens
         usage.output += response.usage.completion_tokens
+        details = getattr(response.usage, "prompt_tokens_details", None)
+        usage.reused += getattr(details, "cached_tokens", None) or 0
         return
     usage.estimated = True
     usage.input += estimate_tokens(request, tools)

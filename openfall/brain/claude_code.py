@@ -32,6 +32,7 @@ if TYPE_CHECKING:
 log = logging.getLogger(__name__)
 
 SERVER = "openfall"
+TOOL_SEARCH = "ToolSearch"
 MODELS = ["opus", "sonnet", "haiku"]
 MAX_LINE = 64 * 1024 * 1024  # One line can hold a screenshot
 # A Claude Code session that started OpenFall must not be mistaken for its parent.
@@ -135,9 +136,11 @@ def _command(engine: Engine, task: Task, session: str, new_session: str) -> list
         engine.program, "-p",
         "--output-format", "stream-json", "--verbose", "--include-partial-messages",
         "--system-prompt-file", str(system), "--system-prompt-snapshot", "off",
-        "--tools", "",  # Only OpenFall's tools, which follow OpenFall's permissions
+        # Only OpenFall's tools, which follow OpenFall's permissions, and the search that
+        # loads a tool's description when it is needed. All 60 cost 7,000 tokens each time.
+        "--tools", TOOL_SEARCH,
         "--strict-mcp-config", "--mcp-config", str(servers),
-        "--allowedTools", f"mcp__{SERVER}", "--permission-mode", "dontAsk",
+        "--allowedTools", f"mcp__{SERVER},{TOOL_SEARCH}", "--permission-mode", "dontAsk",
         "--setting-sources", "", "--disable-slash-commands",
         "--max-turns", str(task.settings.max_steps),
     ]
@@ -241,7 +244,7 @@ class _Reader:
 
     async def _handle_message(self, message: dict[str, Any]) -> None:
         for block in message.get("content", []):
-            if block["type"] != "tool_use":
+            if block["type"] != "tool_use" or block["name"] == TOOL_SEARCH:
                 continue
             # What was said before a tool is progress, and belongs to that call.
             text, self._text = self._text.strip(), ""
@@ -263,6 +266,7 @@ class _Reader:
             "input_tokens", "cache_read_input_tokens", "cache_creation_input_tokens"
         ):
             usage.input += found.get(name) or 0
+        usage.reused += found.get("cache_read_input_tokens") or 0
         if usage.requests:
             await self.task.show_usage()
 

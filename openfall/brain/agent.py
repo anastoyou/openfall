@@ -14,6 +14,7 @@ from ..core.errors import AgentError
 from ..core.memory import MemoryStore
 from ..core.permissions import PermissionGate
 from ..core.registry import ToolRegistry, ToolResult
+from .prompt import clock
 
 log = logging.getLogger(__name__)
 
@@ -34,6 +35,7 @@ class Usage:
 
     def __init__(self) -> None:
         self.requests = self.input = self.output = 0
+        self.reused = 0  # The part of the input that the service still had. It costs less
         self.estimated = False
 
     def event(self) -> dict[str, Any]:
@@ -42,6 +44,7 @@ class Usage:
             "requests": self.requests,
             "input": self.input,
             "output": self.output,
+            "reused": self.reused,
             "estimated": self.estimated,
         }
 
@@ -59,7 +62,9 @@ class Task:
         self.settings = agent.settings
         self.conversation = conversation
         self.text = text
-        self.note = note  # The model sees it, but it is not saved
+        # The model sees this, but it is not saved. In the instructions, the time would make
+        # the service read the whole chat again every minute.
+        self.note = f"{note}\n\n{clock()}".strip()
         self.gate = gate
         self.emit = emit
         self.usage = Usage()

@@ -49,14 +49,17 @@ sending, buying, or restarting the computer.
 """
 
 
-def system_prompt(settings: Settings, store: MemoryStore) -> str:
+def clock() -> str:
     now = datetime.now().astimezone().strftime("%A, %d %B %Y, %H:%M %z")
+    return f"[The program adds the current time: {now}]"
+
+
+def system_prompt(settings: Settings, store: MemoryStore) -> str:
     text = (
         f"{INSTRUCTIONS}\n"
         f"System: {desktop.name}. run_command and wait_until use {desktop.shell_name}. "
         f"Shortcuts use {desktop.main_key}, such as {desktop.main_key}+c. "
         f"Home folder: {Path.home()}\n"
-        f"Current time: {now}\n"
     )
     if desktop.limits:
         text += f"Limits here: {desktop.limits}\n"

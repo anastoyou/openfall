@@ -66,14 +66,18 @@ def test_it_is_found_and_answers_without_any_setup(server, log):
         assert wait_for(socket, "partial")["text"] == "Hello! അതെ"
         usage = wait_for(socket, "usage")
         assert (usage["requests"], usage["input"], usage["output"]) == (2, 105, 7)
+        assert usage["reused"] == 100
         assert wait_for(socket, "reply")["text"] == "Hello! അതെ"
         wait_for(socket, "idle")
     sent = read(log)[0]
-    assert sent["prompt"] == "hi there" and sent["session"] and not sent["resume"]
+    assert sent["prompt"].startswith("hi there\n\n[The program adds the current time: ")
+    assert sent["session"] and not sent["resume"]
     assert "You are OpenFall" in sent["system"]
+    # Otherwise the chat would have to be read again every minute
+    assert "current time" not in sent["system"]
     assert sent["token_hidden"] and not sent["nested"]
     tools = sent["arguments"][sent["arguments"].index("--tools") + 1]
-    assert tools == ""  # None of Claude Code's own tools
+    assert tools == "ToolSearch"  # None of Claude Code's tools that do something
     assert server.service.store.session(number) == (sent["session"], 2)
 
 
@@ -106,10 +110,10 @@ def test_the_chat_goes_on_and_survives_a_lost_session(server, log):
         wait_for(socket, "idle")
     first, second, refused, fresh = read(log)
     assert second["resume"] == refused["resume"] == first["session"]
-    assert second["prompt"] == "second message"  # Only what is new is sent
+    assert second["prompt"].startswith("second message")  # Only what is new is sent
     assert fresh["session"] and not fresh["resume"]
     assert "USER: first message" in fresh["prompt"]
-    assert fresh["prompt"].endswith("it is lost now")
+    assert "it is lost now" in fresh["prompt"]
     assert server.service.store.session(number) == (fresh["session"], 6)
 
 

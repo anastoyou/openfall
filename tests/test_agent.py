@@ -10,13 +10,18 @@ import pytest
 
 from openfall.brain import engines
 from openfall.brain.agent import STOPPED, Agent
-from openfall.brain.api import simplify_schema
 from openfall.brain.context import prepare_history
 from openfall.core.config import Settings
 from openfall.core.errors import AgentError
 from openfall.core.memory import MemoryStore
 from openfall.core.permissions import PermissionGate, Risk
-from openfall.core.registry import ToolError, ToolRegistry, ToolResult, tool
+from openfall.core.registry import (
+    ToolError,
+    ToolRegistry,
+    ToolResult,
+    simplify_schema,
+    tool,
+)
 
 SIGNATURE = {"google": {"thought_signature": "abc123"}}
 

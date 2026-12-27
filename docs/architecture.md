@@ -40,7 +40,8 @@ desktop/ windows.py, macos.py, linux.py with x11.py
 
 OpenFall starts the unmodified `claude` program in its documented print mode (`claude -p`),
 with events as JSON lines. It turns off Claude Code's own tools and gives it one MCP server:
-OpenFall's tools, on the local server. So every action goes through OpenFall's permissions
+OpenFall's tools, on the local server. Only the search for tools stays on, so a request holds
+the names of the tools and the descriptions of those that are used, not all 60 of them. So every action goes through OpenFall's permissions
 and shows up in the chat.
 
 The address needs a token that is made for each task and passed as an environment variable,

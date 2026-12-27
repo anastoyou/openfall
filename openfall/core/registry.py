@@ -52,6 +52,23 @@ class ToolResult:
         return content if self.ok else f"Error: {content}"
 
 
+def simplify_schema(schema: dict[str, Any]) -> dict[str, Any]:
+    """Drop keywords that cost tokens without helping, and that some services reject."""
+    result: dict[str, Any] = {}
+    for key, value in schema.items():
+        if key in ("title", "additionalProperties"):
+            continue
+        if key == "properties":
+            # Keys in here are argument names, so all of them are kept.
+            value = {name: simplify_schema(item) for name, item in value.items()}
+        elif isinstance(value, dict) and key != "default":
+            value = simplify_schema(value)
+        elif key in ("anyOf", "allOf", "oneOf"):
+            value = [simplify_schema(item) for item in value]
+        result[key] = value
+    return result
+
+
 @dataclass(frozen=True)
 class Tool:
     name: str
@@ -69,7 +86,7 @@ class Tool:
         return self.risk == Risk.SAFE
 
     def parameters(self) -> dict[str, Any]:
-        return self.arguments.model_json_schema()
+        return simplify_schema(self.arguments.model_json_schema())
 
 
 def tool(*, risk: RiskRule = Risk.SAFE, timeout: float = 60) -> Callable:

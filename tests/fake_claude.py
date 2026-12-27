@@ -96,6 +96,8 @@ def main():
         ask("initialize", protocolVersion="2025-06-18")
         names = [tool["name"] for tool in ask("tools/list")["tools"]]
         say("Let me do that.")
+        search = {"type": "tool_use", "id": "toolu_1", "name": "ToolSearch", "input": {}}
+        emit(type="assistant", message={"content": [search]})
         if "picture" in prompt:
             result = use("picture", 2)
         else:

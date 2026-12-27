@@ -122,7 +122,7 @@ def test_long_chat_is_replaced_by_a_checkpoint(agent, service):  # noqa: F811
     assert len(json.dumps(request["messages"])) < 30_000
     earlier = request["messages"][1]["content"]
     assert "Goal: add numbers" in earlier and "call 5551234 when done" in earlier
-    assert request["messages"][-1]["content"] == "hello"
+    assert request["messages"][-1]["content"].startswith("hello\n\n[The program")
 
     assert run(agent, "again", chat=chat)[1] == "second"  # The checkpoint is reused
     assert len(service.requests) == 3
