@@ -158,17 +158,24 @@ def test_declined_action_does_not_run(agent, service):
 def test_emergency_stop_and_continue(agent, service):
     service.answers += [[call("slow"), call("add", '{"a": 1, "b": 1}', 2)]]
     chat = agent.store.new_conversation("stop")
+    events = []
+
+    async def emit(event):
+        events.append((event["type"], time.monotonic()))
 
     async def scenario():
-        task = asyncio.create_task(agent.run(chat, "go", PermissionGate()))
+        task = asyncio.create_task(agent.run(chat, "go", PermissionGate(), emit))
         await asyncio.sleep(0.5)
-        started = time.monotonic()
+        pressed = time.monotonic()
         agent.stop()
-        return await task, time.monotonic() - started
+        return await task, pressed
 
-    reply, delay = asyncio.run(scenario())
-    assert reply == STOPPED and delay < 0.5
-    assert len(service.requests) == 1
+    reply, pressed = asyncio.run(scenario())
+    assert reply == STOPPED and len(service.requests) == 1
+    # Only the first tool started, and it was given up at once. The reply comes later
+    # when the disk is busy, because the chat is saved first.
+    ended = [at for kind, at in events if kind == "tool_end"]
+    assert len(ended) == 1 and ended[0] - pressed < 0.5
 
     service.answers.append("continuing")
     assert run(agent, "continue", chat=chat)[1] == "continuing"
