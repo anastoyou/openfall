@@ -332,7 +332,6 @@ $('flyout').onpointermove = attempt(async event => {
 $('flyout').ondblclick = attempt(async event => {
   if (!event.target.closest('button')) await setFlyout(false);
 });
-$('to-flyout').onclick = attempt(() => setFlyout(true));
 $('flyout-stop').onclick = attempt(async () => {
   if (busy) await api('POST', 'stop');
   else { stopSpeaking(); updateStatus(); }
@@ -729,7 +728,6 @@ attempt(async () => {
     sessionStorage.setItem('token', token);
   }
   await refresh();
-  $('to-flyout').hidden = !state.can_float;
   $('pin').hidden = !state.can_pin;
   showPin();
   showUpdate();

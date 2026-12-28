@@ -65,6 +65,7 @@ class PairBody(BaseModel):
 class ChatBody(BaseModel):
     text: str = Field(min_length=1, max_length=50_000)
     conversation: int | None = None
+    note: str = Field(default="", max_length=20_000)  # What else may have been said
 
 
 class ApprovalBody(BaseModel):
@@ -77,7 +78,7 @@ class SpeakBody(BaseModel):
 
 
 class InputBody(BaseModel):
-    kind: Literal["click", "double", "right", "scroll", "text", "keys"]
+    kind: Literal["move", "click", "double", "right", "scroll", "text", "keys"]
     x: float = Fraction
     y: float = Fraction
     monitor: int = Field(default=1, ge=1, le=16)
@@ -252,6 +253,9 @@ def do_input(body: InputBody) -> None:
         area = capture.monitors[min(body.monitor, len(capture.monitors) - 1)]
     x = area["left"] + round(body.x * (area["width"] - 1))
     y = area["top"] + round(body.y * (area["height"] - 1))
+    if body.kind == "move":
+        desktop.point(x, y)
+        return
     if body.kind == "scroll":
         desktop.scroll(x, y, body.notches)
         return
@@ -314,7 +318,9 @@ def create_phone_app(phone: RemoteLink) -> FastAPI:
 
     @app.post("/api/chat", dependencies=private)
     async def chat(body: ChatBody):
-        chat = service.start_chat(body.text, body.conversation, from_phone=True)
+        chat = service.start_chat(
+            body.text, body.conversation, body.note, from_phone=True
+        )
         return {"conversation": chat}
 
     @app.post("/api/stop", dependencies=private)
@@ -327,8 +333,8 @@ def create_phone_app(phone: RemoteLink) -> FastAPI:
         return {"ok": service.answer(body.id, body.approved)}
 
     @app.post("/api/voice", dependencies=private)
-    async def voice(request: Request, conversation: int | None = None):
-        """A WAV recording from the phone's microphone."""
+    async def voice(request: Request):
+        """Turn a WAV recording into words, which the person checks before sending."""
         data = bytearray()
         async for chunk in request.stream():
             data += chunk
@@ -342,8 +348,7 @@ def create_phone_app(phone: RemoteLink) -> FastAPI:
         text, note = await transcribe(bytes(data), service.settings)
         if not text:
             raise AgentError("I did not hear any words.")
-        chat = service.start_chat(text, conversation, note, from_phone=True)
-        return {"conversation": chat}
+        return {"text": text, "note": note}
 
     @app.post("/api/speak", dependencies=private)
     async def speak(body: SpeakBody):

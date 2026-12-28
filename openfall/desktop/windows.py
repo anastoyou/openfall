@@ -302,7 +302,13 @@ class WindowsDesktop(Desktop):
             raise ToolError("The screen is locked.") from exc
 
     def _place(self, x: int, y: int, dragging: bool = False) -> None:
-        win32api.SetCursorPos((x, y))
+        try:
+            win32api.SetCursorPos((x, y))
+        except pywintypes.error as exc:
+            raise ToolError(
+                "The mouse cannot be used now. The computer may be locked or asking for "
+                "permission."
+            ) from exc
 
     def _button(self, name: str, down: bool, clicks: int = 1) -> None:
         win32api.mouse_event(BUTTONS[name][0 if down else 1], 0, 0, 0, 0)

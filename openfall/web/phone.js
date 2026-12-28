@@ -5,6 +5,7 @@ let token = localStorage.getItem('token') || '';
 let conversation = null;
 let busy = false;
 let connected = false;
+let running = null;  // The chat whose task is running, when this phone knows it
 let speakReplies = localStorage.getItem('speak') === 'yes';
 
 // Connection
@@ -17,6 +18,10 @@ function askToPair(text) {
   $('pairing').hidden = false;
 }
 
+const PROBLEMS = {
+  422: 'OpenFall on the computer is older than this page. Quit it there and open it again.',
+  500: 'The computer could not do that. It may be locked.',
+};
 async function api(method, path, body) {
   const isData = body instanceof Blob;
   const response = await fetch('/api/' + path, {
@@ -26,9 +31,10 @@ async function api(method, path, body) {
   }).catch(() => { throw new Error('The computer did not answer.'); });
   if (response.ok) return response;
   const data = await response.json().catch(() => ({}));
-  const text = typeof data.detail === 'string' ? data.detail : 'The computer did not answer. Try again.';
+  const text = typeof data.detail === 'string' ? data.detail
+    : PROBLEMS[response.status] || 'The computer did not answer. Try again.';
   if (response.status === 401) askToPair(text);
-  throw new Error(text);
+  throw Object.assign(new Error(text), {status: response.status});
 }
 const getJson = async (method, path, body) => (await api(method, path, body)).json();
 
@@ -106,7 +112,8 @@ function showPartial(text) {
 
 function newChat() {
   conversation = null;
-  $('messages').replaceChildren(make('p', 'welcome', 'Your computer is ready. Type or speak, in any language.'));
+  $('messages').replaceChildren(make('p', 'welcome', 'Your computer is ready. Type, or hold the microphone and speak.'));
+  showDots();
 }
 
 async function refreshChats() {
@@ -121,6 +128,7 @@ async function openChat(id) {
   $('messages').replaceChildren();
   items.forEach(show);
   $('messages').scrollTop = $('messages').scrollHeight;
+  showDots();
 }
 
 function showApproval(event) {
@@ -140,13 +148,24 @@ function showApproval(event) {
   $('approvals').append(card);
 }
 
+// Moving dots while the computer is working on the open chat
+function showDots() {
+  const show = busy && (running === null || running === conversation)
+    && !document.querySelector('.message.partial') && !$('approvals').childElementCount;
+  const box = $('messages');
+  const nearEnd = box.scrollHeight - box.scrollTop - box.clientHeight < 150;
+  $('dots').hidden = !show;
+  if (nearEnd) box.scrollTop = box.scrollHeight;
+}
+
 function updateStatus(text) {
+  showDots();
   $('status').textContent = !connected ? 'Connecting…'
     : $('approvals').childElementCount ? 'Waiting for you'
     : recorder ? 'Listening…' : text || (busy ? 'Working…' : 'Connected');
   $('stop').hidden = !busy;
   $('send').hidden = busy;
-  $('mic').disabled = busy || !connected;
+  $('mic').disabled = (busy || !connected) && recorder === null;
   $('mic').classList.toggle('listening', recorder !== null);
 }
 
@@ -164,6 +183,7 @@ const handlers = {
   approval_done(event) { document.querySelector(`[data-approval="${event.id}"]`)?.remove(); },
   async user(event) {
     busy = true;
+    running = event.conversation;
     mine = Boolean(event.from_phone);
     if (conversation === null) {
       conversation = event.conversation;
@@ -171,7 +191,7 @@ const handlers = {
     }
     await refreshChats();
   },
-  idle() { busy = false; },
+  idle() { busy = false; running = null; },
 };
 
 function receive(event) {
@@ -200,7 +220,16 @@ $('composer').onsubmit = event => {
     const text = $('input').value.trim();
     if (!text || busy) return;
     stopSpeaking();
-    await api('POST', 'chat', {text, conversation});
+    // What the speech service also heard goes along, unless the words were edited
+    const note = heard?.text === text ? heard.note : '';
+    $('dots').hidden = false;
+    try {
+      await api('POST', 'chat', {text, conversation, note});
+    } catch (error) {
+      showDots();
+      throw error;
+    }
+    heard = null;
     $('input').value = '';
     $('input').style.height = '';
   })();
@@ -235,10 +264,11 @@ $('speak-replies').onclick = () => {
 };
 
 const RATE = 16000;
-const LOUD = 0.015;
-const PAUSE_SECONDS = 1.2;
 const MAX_SECONDS = 60;
 let recorder = null;
+let holding = false;
+let starting = false;
+let heard = null;
 
 function wavFile(chunks) {
   const length = chunks.reduce((sum, chunk) => sum + chunk.length, 0);
@@ -263,37 +293,78 @@ async function startRecording() {
   if (!navigator.mediaDevices) throw new Error('This phone does not allow the microphone here.');
   const stream = await navigator.mediaDevices.getUserMedia({audio: {echoCancellation: true, noiseSuppression: true}})
     .catch(() => { throw new Error('Allow the microphone in the phone’s settings.'); });
+  const stop = () => stream.getTracks().forEach(track => track.stop());
+  if (!holding) {  // Let go before the microphone was ready
+    stop();
+    notice('Hold the button while you speak.');
+    return;
+  }
   const context = new AudioContext({sampleRate: RATE});
   const source = context.createMediaStreamSource(stream);
   const node = context.createScriptProcessor(4096, 1, 1);
   const chunks = [];
-  let lastLoud = 0;
-  recorder = {chunks, close() { stream.getTracks().forEach(track => track.stop()); context.close(); }};
+  const current = recorder = {chunks, close() { stop(); context.close(); }};
   node.onaudioprocess = event => {
-    if (!recorder) return;
-    const data = event.inputBuffer.getChannelData(0).slice();
-    chunks.push(data);
-    const now = chunks.length * 4096 / RATE;
-    if (Math.sqrt(data.reduce((sum, value) => sum + value * value, 0) / data.length) > LOUD) lastLoud = now;
-    if ((lastLoud && now - lastLoud > PAUSE_SECONDS) || now > MAX_SECONDS) attempt(finishRecording)();
+    if (recorder !== current) return;
+    chunks.push(event.inputBuffer.getChannelData(0).slice());
+    if (chunks.length * 4096 / RATE > MAX_SECONDS) attempt(finishRecording)();
   };
   source.connect(node);
   node.connect(context.destination);
-  updateStatus();
+  navigator.vibrate?.(30);
+  updateStatus('Listening… release when done');
 }
 
+// The words go into the message box. Nothing is sent until Send is pressed.
 async function finishRecording() {
-  const {chunks, close} = recorder;
+  const current = recorder;
+  if (!current || current.ending) return;
+  current.ending = true;
+  await new Promise(resolve => setTimeout(resolve, 300));  // The last word
   recorder = null;
-  close();
+  current.close();
+  if (current.chunks.length * 4096 / RATE < 0.6) {
+    updateStatus();
+    notice('Hold the button while you speak.');
+    return;
+  }
   updateStatus('Understanding your speech…');
+  $('input').placeholder = 'Writing what you said…';
   try {
-    await api('POST', 'voice' + (conversation === null ? '' : '?conversation=' + conversation), wavFile(chunks));
+    const {text, note} = await getJson('POST', 'voice', wavFile(current.chunks));
+    $('input').value = [$('input').value.trim(), text].filter(Boolean).join(' ');
+    heard = {text: $('input').value, note};
+    $('input').oninput();
   } finally {
+    $('input').placeholder = 'Tell your computer what to do';
     updateStatus();
   }
 }
-$('mic').onclick = attempt(() => recorder ? finishRecording() : startRecording());
+
+async function press() {
+  if (holding || starting || recorder || busy) return;
+  holding = starting = true;
+  try {
+    await startRecording();
+  } finally {
+    starting = false;
+  }
+}
+function release() {
+  holding = false;
+  attempt(finishRecording)();
+}
+$('mic').onpointerdown = attempt(async event => {
+  event.preventDefault();
+  $('mic').setPointerCapture(event.pointerId);
+  await press();
+});
+$('mic').onpointerup = $('mic').onpointercancel = $('mic').onlostpointercapture = release;
+$('mic').onkeydown = attempt(async event => {
+  if (!event.repeat && [' ', 'Enter'].includes(event.key)) await press();
+});
+$('mic').onkeyup = release;
+$('mic').oncontextmenu = event => event.preventDefault();
 
 // Screen
 
@@ -304,6 +375,7 @@ let watching = false;
 async function watchScreen() {
   if (watching) return;
   watching = true;
+  let failures = 0;
   try {
     while (!$('screen').hidden && !document.hidden && token) {
       try {
@@ -315,10 +387,12 @@ async function watchScreen() {
           $('picture').src = URL.createObjectURL(await response.blob());
           if (old) URL.revokeObjectURL(old);
         }
+        failures = 0;
         await new Promise(resolve => setTimeout(resolve, 350));
       } catch (error) {
-        notice(error.message);
-        await new Promise(resolve => setTimeout(resolve, 3000));
+        // One lost picture is normal on a mobile network
+        if (++failures > 1) notice(error.message);
+        await new Promise(resolve => setTimeout(resolve, failures > 1 ? 3000 : 500));
       }
     }
   } finally {
@@ -327,50 +401,270 @@ async function watchScreen() {
 }
 
 const send = body => api('POST', 'input', {monitor, ...body});
-const place = event => {
-  const box = $('picture').getBoundingClientRect();
-  const within = value => Math.max(0, Math.min(1, value));
-  return {x: within((event.clientX - box.left) / box.width), y: within((event.clientY - box.top) / box.height)};
-};
-let hold = null;
-let held = false;
-let tap = null;
-let lastPlace = {x: 0.5, y: 0.5};
-$('picture').onpointerdown = event => {
-  held = false;
-  const point = place(event);
-  hold = setTimeout(attempt(async () => {
-    held = true;
-    navigator.vibrate?.(30);
-    await send({kind: 'right', ...point});
-  }), 550);
-};
-$('picture').onpointerup = $('picture').onpointercancel = () => clearTimeout(hold);
-$('picture').oncontextmenu = event => event.preventDefault();
-$('picture').onclick = event => {
-  if (held) return;
-  lastPlace = place(event);
-  if (tap) {
-    clearTimeout(tap);
-    tap = null;
-    attempt(() => send({kind: 'double', ...lastPlace}))();
-    return;
+const clamp = (value, low, high) => Math.max(low, Math.min(high, value));
+
+const DRAG_ZOOM = 2.5;  // How close the view gets while the pointer moves
+const MAX_ZOOM = 8;
+const at = {x: 0.5, y: 0.5};  // Where on the computer's screen the pointer is
+const look = {x: 0.5, y: 0.5};  // Which part of the screen is in the middle of the view
+let zoom = 1;  // Chosen with two fingers
+let shown = 1;  // What is visible now, on its way to the chosen zoom or the drag zoom
+let dragging = false;
+const goal = () => dragging ? Math.max(zoom, DRAG_ZOOM) : zoom;
+
+function pictureSize(scale) {
+  const picture = $('picture');
+  const view = $('view');
+  if (!picture.naturalWidth || !view.clientWidth) return null;
+  const fit = Math.min(view.clientWidth / picture.naturalWidth, view.clientHeight / picture.naturalHeight);
+  return {x: picture.naturalWidth * fit * scale, y: picture.naturalHeight * fit * scale};
+}
+
+function layout() {
+  const size = pictureSize(shown);
+  if (!size) return;
+  const view = {x: $('view').clientWidth, y: $('view').clientHeight};
+  const corner = {};
+  for (const axis of ['x', 'y']) {
+    const half = view[axis] / 2 / size[axis];
+    // The view follows a moving pointer before it reaches the edge
+    if (dragging) look[axis] = clamp(look[axis], at[axis] - half / 2, at[axis] + half / 2);
+    look[axis] = half >= 0.5 ? 0.5 : clamp(look[axis], half, 1 - half);
+    corner[axis] = view[axis] / 2 - look[axis] * size[axis];
   }
-  const point = lastPlace;
-  tap = setTimeout(attempt(async () => {
-    tap = null;
-    await send({kind: 'click', ...point});
-  }), 260);
-};
-document.querySelector('.keys').onclick = attempt(async event => {
-  const {keys, scroll, zoom, monitor: next} = event.target.dataset;
+  $('picture').style.width = size.x + 'px';
+  $('picture').style.height = size.y + 'px';
+  $('picture').style.transform = `translate(${corner.x}px, ${corner.y}px)`;
+  $('pointer').style.transform = `translate(${corner.x + at.x * size.x}px, ${corner.y + at.y * size.y}px)`;
+}
+$('picture').onload = layout;
+new ResizeObserver(layout).observe($('view'));
+
+// Change the zoom while one point of the screen stays where it is in the view
+function zoomAround(point, next) {
+  for (const axis of ['x', 'y']) look[axis] = point[axis] + (look[axis] - point[axis]) * shown / next;
+  shown = next;
+  layout();
+}
+
+const calm = matchMedia('(prefers-reduced-motion: reduce)');
+let frame = null;
+function animate() {
+  frame ??= requestAnimationFrame(() => {
+    frame = null;
+    const end = goal();
+    const near = calm.matches || Math.abs(end - shown) < 0.01;
+    zoomAround(at, near ? end : shown + (end - shown) * 0.2);
+    if (!near) animate();
+  });
+}
+
+// One move at a time, always to the newest place, so that moves cannot arrive in the wrong order
+let pointing = null;
+let unsent = false;
+let move = {kind: 'move'};
+async function sendMove() {
+  try {
+    await send({...move, ...at});
+  } catch (error) {
+    if (error.status !== 422 || move.kind !== 'move') throw error;
+    // An OpenFall that was not restarted after an update moves the pointer only to scroll
+    move = {kind: 'scroll', notches: 0};
+    await send({...move, ...at});
+  }
+}
+function movePointer() {
+  unsent = true;
+  pointing ??= attempt(async () => {
+    try {
+      while (unsent) {
+        unsent = false;
+        await sendMove();
+      }
+    } finally {
+      pointing = null;
+    }
+  })();
+}
+async function useMouse(body) {
+  const place = {...at};
+  await pointing;
+  await send({...body, ...place});
+}
+
+// Scrolling collects until it makes a whole notch. A positive number scrolls up.
+let rolling = null;
+let owed = 0;
+function scrollBy(notches) {
+  if (owed * notches < 0) owed = 0;  // The other way starts at once
+  owed += notches;
+  if (Math.abs(owed) < 1) return;
+  rolling ??= attempt(async () => {
+    try {
+      while (Math.abs(owed) >= 1) {
+        const whole = clamp(Math.trunc(owed), -20, 20);
+        owed -= whole;
+        await useMouse({kind: 'scroll', notches: whole});
+      }
+    } finally {
+      rolling = null;
+      owed %= 1;
+    }
+  })();
+}
+
+// Two fingers that go the same way scroll, and otherwise they pinch
+function gestureOf([a, b]) {
+  const [one, two] = [a, b].map(finger => ({x: finger.x - finger.from.x, y: finger.y - finger.from.y}));
+  const ways = [Math.hypot(one.x, one.y), Math.hypot(two.x, two.y)];
+  if (Math.min(...ways) >= 5) return one.x * two.x + one.y * two.y > 0 ? 'scroll' : 'pinch';
+  return Math.max(...ways) >= 30 ? 'pinch' : null;  // One finger rests
+}
+
+// Fingers on an area: one drags or taps, and two pinch or scroll
+function followFingers(area, {drag, pinch, scroll, tap, end}) {
+  const fingers = new Map();
+  let moved = false;
+  let gesture = null;
+  let several = false;
+  const pair = () => {
+    const [a, b] = [...fingers.values()];
+    return {x: (a.x + b.x) / 2, y: (a.y + b.y) / 2, spread: Math.hypot(a.x - b.x, a.y - b.y)};
+  };
+  area.onpointerdown = event => {
+    event.preventDefault();
+    area.setPointerCapture(event.pointerId);
+    fingers.set(event.pointerId, {x: event.clientX, y: event.clientY, time: event.timeStamp});
+    for (const finger of fingers.values()) finger.from = {x: finger.x, y: finger.y};
+    several = moved = fingers.size > 1;
+    gesture = scroll ? null : 'pinch';
+  };
+  area.onpointermove = event => {
+    const finger = fingers.get(event.pointerId);
+    if (!finger) return;
+    const now = {x: event.clientX, y: event.clientY, time: event.timeStamp};
+    if (several) {
+      const before = fingers.size === 2 && pair();
+      Object.assign(finger, now);
+      if (!before) return;
+      gesture ??= gestureOf([...fingers.values()]);
+      if (gesture === 'scroll') scroll(pair().y - before.y);
+      if (gesture === 'pinch' && before.spread) pinch(before, pair());
+      return;
+    }
+    // A finger is never quite still, so a short way is still a tap
+    if (!moved && Math.hypot(now.x - finger.from.x, now.y - finger.from.y) < 12) return;
+    moved = true;
+    drag(now.x - finger.x, now.y - finger.y, now.time - finger.time);
+    Object.assign(finger, now);
+  };
+  area.onpointerup = area.onpointercancel = event => {
+    if (!fingers.delete(event.pointerId) || fingers.size) return;
+    end?.();
+    if (!moved && event.type === 'pointerup') tap(event);
+  };
+  area.oncontextmenu = event => event.preventDefault();
+  area.onwheel = event => {  // From a computer's mouse
+    event.preventDefault();
+    scrollBy(-event.deltaY / (event.deltaMode ? 3 : 100));
+  };
+}
+
+// Where a place on the phone is on the computer's screen
+function placeOnScreen(x, y) {
+  const box = $('picture').getBoundingClientRect();
+  return {x: (x - box.left) / box.width, y: (y - box.top) / box.height};
+}
+function pinchTo(point, before, after) {
+  dragging = false;
+  zoom = clamp(shown * after.spread / before.spread, 1, MAX_ZOOM);
+  zoomAround(point, zoom);
+}
+function lookAround(dx, dy) {
+  const size = pictureSize(shown);
+  if (!size) return;
+  look.x -= dx / size.x;
+  look.y -= dy / size.y;
+  layout();
+}
+
+// The touchpad moves the pointer. The view comes closer until the finger is lifted.
+// A tap on its left half is the left mouse button, and on its right half the right one.
+const NOTCH = 24;  // How far two fingers go for one notch of the wheel
+let rest = null;
+let firstTap = null;
+followFingers($('touchpad'), {
+  drag(dx, dy, time) {
+    clearTimeout(rest);
+    dragging = true;
+    const size = pictureSize(goal());
+    if (!size) return;
+    // A slow finger is exact and a fast one crosses the screen
+    const speed = 1 + Math.min(Math.hypot(dx, dy) / Math.max(time, 1) * 1.5, 3);
+    at.x = clamp(at.x + dx * speed / size.x, 0, 1);
+    at.y = clamp(at.y + dy * speed / size.y, 0, 1);
+    layout();
+    animate();
+    movePointer();
+  },
+  pinch(before, after) { pinchTo(at, before, after); },
+  scroll(way) { scrollBy(way / NOTCH); },
+  end() {
+    clearTimeout(rest);
+    // A short wait, because a long way takes several strokes
+    rest = setTimeout(() => { dragging = false; animate(); }, 500);
+  },
+  tap(event) {
+    const second = firstTap !== null;
+    clearTimeout(firstTap);
+    firstTap = null;
+    navigator.vibrate?.(15);
+    const box = $('touchpad').getBoundingClientRect();
+    if (event.clientX > box.left + box.width / 2) {
+      attempt(() => useMouse({kind: 'right'}))();
+      return;
+    }
+    if (second) {
+      attempt(() => useMouse({kind: 'double'}))();
+      return;
+    }
+    firstTap = setTimeout(attempt(async () => {
+      firstTap = null;
+      await useMouse({kind: 'click'});
+    }), 260);
+  },
+});
+
+// The picture itself never clicks: it zooms, slides, and brings the pointer to a tap.
+followFingers($('view'), {
+  drag: lookAround,
+  pinch(before, after) {
+    pinchTo(placeOnScreen(before.x, before.y), before, after);
+    lookAround(after.x - before.x, after.y - before.y);
+  },
+  tap(event) {
+    const {x, y} = placeOnScreen(event.clientX, event.clientY);
+    if (!(x >= 0 && x <= 1 && y >= 0 && y <= 1)) return;
+    Object.assign(at, {x, y});
+    layout();
+    movePointer();
+  },
+});
+
+$('mouse').onclick = attempt(async event => {
+  const button = event.target.closest('button');
+  if (!button) return;
+  const {keys, zoom: zoomKey, monitor: next} = button.dataset;
   if (keys) await send({kind: 'keys', text: keys});
-  if (scroll) await send({kind: 'scroll', notches: Number(scroll), ...lastPlace});
-  if (zoom !== undefined) $('view').classList.toggle('zoomed');
+  if (zoomKey !== undefined) {
+    zoom = zoom < 2 ? 2.5 : zoom < 4 ? 5 : 1;
+    animate();
+  }
   if (next !== undefined) {
     const response = await api('GET', 'screen?monitor=' + monitor + '&known=' + known);
     monitor = monitor % Number(response.headers.get('X-Monitors')) + 1;
     known = '';
+    at.x = at.y = 0.5;
   }
 });
 $('typing').onsubmit = event => {

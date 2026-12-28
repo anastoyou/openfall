@@ -3,6 +3,7 @@
 import asyncio
 import io
 import json
+import sys
 import urllib.error
 import urllib.request
 import wave
@@ -153,8 +154,12 @@ def test_voice_from_the_phone(phone, monkeypatch):
 
     assert send(b"not sound") == 400
     assert send(recording(0)) == 409
+    # The words come back to the phone. Nothing starts until they are sent.
+    assert send(recording(100)) == 200
+    assert not phone.service.busy
     with phone.events() as socket:
-        assert send(recording(100)) == 200
+        body = {"text": "hello", "note": "[note]"}
+        assert phone.ask("POST", "/api/chat", body)[0] == 200
         assert wait_for(socket, "user")["text"] == "hello"
         wait_for(socket, "idle")
 
@@ -169,6 +174,27 @@ def test_screen_and_input(phone, monkeypatch, screen):
     assert phone.ask("POST", "/api/input", body)[0] == 200
     assert (done[0].x, done[0].y) == (0.5, 0.25)
     assert phone.ask("POST", "/api/input", {"kind": "click", "x": 2})[0] == 422
+
+
+def test_moving_the_pointer_does_not_click(monkeypatch, screen):
+    moved, clicked = [], []
+    monkeypatch.setattr(phone_module.desktop, "point", lambda x, y: moved.append((x, y)))
+    monkeypatch.setattr(phone_module.desktop, "click", lambda *a: clicked.append(a))
+    phone_module.do_input(phone_module.InputBody(kind="move", x=0, y=0))
+    assert len(moved) == 1 and not clicked
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="Only Windows refuses like this")
+def test_a_locked_computer_is_explained(phone, monkeypatch, screen):
+    import win32api
+
+    def refuse(place):
+        raise win32api.error(0, "SetCursorPos", "No error message is available")
+
+    monkeypatch.setattr(win32api, "SetCursorPos", refuse)
+    pair(phone)
+    status, data = phone.ask("POST", "/api/input", {"kind": "move"})
+    assert status == 409 and "locked" in json.loads(data)["detail"]
 
 
 def test_unchanged_screen_is_not_sent_again(screen):

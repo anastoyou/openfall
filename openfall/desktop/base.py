@@ -282,6 +282,10 @@ class Desktop:
             self._button(button, False, count)
             time.sleep(0.05)
 
+    def point(self, x: int, y: int) -> None:
+        """Move the pointer without clicking."""
+        self._place(x, y)
+
     def drag(self, start: tuple[int, int], end: tuple[int, int]) -> None:
         self._place(*start)
         time.sleep(0.05)

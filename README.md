@@ -66,8 +66,11 @@ by itself, so OpenFall never sees your login. Your plan's limits and Anthropic's
 ## Phone and remote access
 
 Choose **Phone & remote** and scan the QR code with an iPhone or Android phone, or open the
-link in a browser on another computer. You can chat, speak, see the screen and tap on it,
+link in a browser on another computer. You can chat, speak, see the screen and move the mouse,
 from any network. Cloudflare's tunnel is included and needs no account.
+
+You do not need an app for this: the web page works in the browser of any phone, tablet or
+computer. OpenFall has to stay running on the computer you control.
 
 A connected device can do everything you can do, so treat the code like a password. Each
 code works once, and access ends when you quit OpenFall.
@@ -108,7 +111,7 @@ If `openfall` is not found, give the full path instead:
 | Buttons and fields by name | ✓ | ✓ | most apps | most apps |
 | Mouse, keyboard, windows, screen | ✓ | ✓ | ✓ | – |
 | Pin the window above other apps | ✓ | ✓ | – | – |
-| Mini window above other apps | ✓ | – | – | – |
+| Hands-free in a small window above other apps | ✓ | – | – | – |
 
 Wayland does not let one app control another. Choose an "Xorg" session at login if your
 system offers one.

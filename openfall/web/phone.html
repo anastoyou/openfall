@@ -28,9 +28,10 @@
       <button id="speak-replies" aria-pressed="false">Read aloud</button>
     </div>
     <section id="messages" aria-live="polite"></section>
+    <div id="dots" role="status" aria-label="Working" hidden><i></i><i></i><i></i></div>
     <div id="approvals"></div>
     <form id="composer">
-      <button type="button" id="mic" class="round" aria-label="Speak">
+      <button type="button" id="mic" class="round" aria-label="Hold to speak" title="Hold to speak">
         <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 15a3 3 0 0 0 3-3V6a3 3 0 0 0-6 0v6a3 3 0 0 0 3 3Zm6-3a6 6 0 0 1-12 0M12 18v3"/></svg>
       </button>
       <textarea id="input" rows="1" aria-label="Message" placeholder="Tell your computer what to do"></textarea>
@@ -42,18 +43,28 @@
   </main>
 
   <main id="screen" hidden>
-    <div id="view"><img id="picture" alt="The screen of the computer" draggable="false"></div>
-    <p class="hint">Tap to click. Tap twice to open. Hold for right-click.</p>
+    <div id="view">
+      <img id="picture" alt="The screen of the computer" draggable="false">
+      <svg id="pointer" viewBox="0 0 16 24" aria-hidden="true"><path d="M1 1v18l5-4 3 8 4-2-3-7h6z"/></svg>
+    </div>
+    <div id="mouse">
+      <div id="pads">
+        <div id="touchpad" role="group" aria-label="Touchpad">
+          <p>Drag to move the mouse</p>
+          <p>Two fingers up or down to scroll. Pinch to zoom.</p>
+          <div id="halves"><span>Left click</span><span>Right click</span></div>
+        </div>
+        <div id="side">
+          <button data-keys="enter">Enter</button>
+          <button data-keys="escape">Esc</button>
+          <button data-keys="tab">Tab</button>
+          <button data-keys="win">Start</button>
+        </div>
+      </div>
     <div class="bar keys">
       <button data-zoom>Zoom</button>
       <button data-monitor hidden>Next screen</button>
-      <button data-scroll="4" aria-label="Scroll up">▲</button>
-      <button data-scroll="-4" aria-label="Scroll down">▼</button>
-      <button data-keys="enter">Enter</button>
       <button data-keys="backspace">⌫</button>
-      <button data-keys="escape">Esc</button>
-      <button data-keys="tab">Tab</button>
-      <button data-keys="win">Start</button>
       <button data-keys="alt+tab">Switch app</button>
       <button data-keys="ctrl+c">Copy</button>
       <button data-keys="ctrl+v">Paste</button>
@@ -62,6 +73,7 @@
       <input id="type-text" autocomplete="off" aria-label="Text to type on the computer" placeholder="Type on the computer">
       <button class="primary">Type</button>
     </form>
+    </div>
   </main>
 
   <section id="pairing" hidden>
