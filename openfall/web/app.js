@@ -306,7 +306,7 @@ async function renderPhone(box) {
   words.append(make('strong', '', phone.connected ? 'Phone connected' : 'Control this computer from your phone'));
   words.append(make('p', '', phone.problem || (phone.qr.length
     ? 'Scan this with the camera of an iPhone or Android phone, or with the OpenFall app. Or open the link in a browser on any computer. Each code connects one device, on any network.'
-    : 'Preparing a private address…')));
+    : 'Preparing the connection. This can take ten minutes or more. The QR code appears here as soon as it works.')));
   const actions = make('div', 'actions');
   const add = (label, action) => {
     const button = make('button', '', label);

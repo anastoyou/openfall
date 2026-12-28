@@ -13,6 +13,9 @@ let speakReplies = localStorage.getItem('speak') === 'yes';
 function askToPair(text) {
   token = '';
   localStorage.removeItem('token');
+  showPairing(text);
+}
+function showPairing(text) {
   $('pairing-text').textContent = text || 'Open OpenFall on the computer, choose Phone & remote, and scan the code.';
   $('scan').hidden = !navigator.userAgent.includes('OpenFallPhone');
   $('pairing').hidden = false;
@@ -56,6 +59,18 @@ const withSpinner = (button, action) => attempt(async event => {
   try { await action(event); } finally { button.classList.remove('loading'); }
 });
 
+// OpenFall gets a new address at every start. A page from before can never reach it again,
+// so it offers to scan the new code, and goes on trying in case only the network was away.
+const LOST_MS = 15000;
+let lostTimer;
+function expectComputer() {
+  clearTimeout(lostTimer);
+  lostTimer = setTimeout(() => {
+    if (connected || !token || document.hidden) return;
+    showPairing('Your computer does not answer. If OpenFall was restarted there, choose Phone & remote on it and scan the new code. Otherwise this page connects again by itself.');
+  }, LOST_MS);
+}
+
 let socket = null;
 function connect() {
   if (!token || (socket && socket.readyState < 2)) return;
@@ -64,6 +79,7 @@ function connect() {
   current.onmessage = message => receive(JSON.parse(message.data));
   current.onclose = event => {
     if (current !== socket) return;
+    if (connected) expectComputer();
     connected = false;
     updateStatus();
     if (event.code === 4001) askToPair('This phone was disconnected. Scan the code on the computer again.');
@@ -72,6 +88,7 @@ function connect() {
 }
 document.addEventListener('visibilitychange', () => {
   if (document.hidden) return;
+  if (!connected) expectComputer();
   connect();
   watchScreen();
 });
@@ -287,6 +304,7 @@ let mine = false;  // Whether this phone asked for the running task
 const handlers = {
   async status(event) {
     connected = true;
+    $('pairing').hidden = true;
     busy = event.busy;
     $('approvals').replaceChildren();
     event.approvals.forEach(showApproval);
@@ -911,5 +929,6 @@ attempt(async () => {
   } else if (!token) {
     askToPair();
   }
+  expectComputer();
   connect();
 })();

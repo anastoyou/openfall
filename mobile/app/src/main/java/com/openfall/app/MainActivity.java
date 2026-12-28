@@ -210,6 +210,8 @@ public class MainActivity extends Activity {
                 showStart("That is not an OpenFall QR code. On your computer, open "
                         + "OpenFall and choose Phone & remote.", false);
             }
+        } else if (start.getVisibility() == View.VISIBLE && !target.isEmpty()) {
+            open(target);  // Nothing was scanned, so go on trying
         }
     }
 
@@ -217,8 +219,12 @@ public class MainActivity extends Activity {
         failures = 0;
         gaveUp = false;
         target = address;
-        message.setText("Connecting to your computer…");
-        scan.setVisibility(View.GONE);
+        // An address from before stops working when OpenFall is started again
+        boolean isNew = address.contains("#");
+        message.setText(isNew ? "Connecting to your computer…"
+                : "Connecting to your computer…\n\nWas OpenFall restarted there? Then choose "
+                        + "Phone & remote on it and scan the new QR code.");
+        scan.setVisibility(isNew ? View.GONE : View.VISIBLE);
         retry.setVisibility(View.GONE);
         start.setVisibility(View.VISIBLE);
         load();

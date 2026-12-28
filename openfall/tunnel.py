@@ -17,6 +17,7 @@ import subprocess
 import sys
 import tarfile
 import threading
+import time
 from collections.abc import Callable
 from pathlib import Path
 from typing import Any
@@ -51,6 +52,10 @@ ADDRESS = re.compile(r"https://[a-z0-9-]+\.trycloudflare\.com")
 CONNECTED = "Registered tunnel connection"
 DNS_CHECK = "https://1.1.1.1/dns-query"
 RETRY_SECONDS = 10
+# Cloudflare can take ten minutes or more until a new address works. Another one would have
+# to wait again.
+DNS_SECONDS = 30 * 60
+NO_DNS_SECONDS = 40  # Some networks block the check itself. Then the address is just shown
 # Ends the tunnel when OpenFall ends, even if it crashes: its input closes then.
 WATCHER = (
     'exec 3<&0; "$@" 3<&- </dev/null & child=$!; '
@@ -124,21 +129,32 @@ def _end_with_this_app(process: subprocess.Popen) -> Any:
     return job  # The limit applies while this handle is open
 
 
-def _wait_for_dns(host: str, stopped: threading.Event) -> None:
-    """A phone that asks too early would remember that the address does not exist."""
-    query = {"name": host, "type": "A"}
-    for _ in range(20):
-        try:
-            answer = httpx.get(
-                DNS_CHECK, params=query, headers={"accept": "application/dns-json"},
-                timeout=5,
-            ).json()
-            if answer.get("Answer"):
-                return
-        except (httpx.HTTPError, ValueError):
-            pass
-        if stopped.wait(1.5):
-            return
+def _exists(host: str) -> bool | None:
+    """Whether the address is known. Nothing if that cannot be checked here."""
+    try:
+        answer = httpx.get(
+            DNS_CHECK, params={"name": host, "type": "A"},
+            headers={"accept": "application/dns-json"}, timeout=5,
+        )
+        return bool(answer.raise_for_status().json().get("Answer"))
+    except (httpx.HTTPError, ValueError, AttributeError):
+        return None
+
+
+def _wait_for_dns(host: str, wait: Callable[[float], bool]) -> bool:
+    """Whether a phone can find the address. One that asks too early remembers a "no"."""
+    started = time.monotonic()
+    checked = False
+    while True:
+        known = _exists(host)
+        if known:
+            return True
+        checked = checked or known is False
+        passed = time.monotonic() - started
+        if not checked and passed > NO_DNS_SECONDS:
+            return True
+        if passed > DNS_SECONDS or wait(2 if passed < 30 else 10):
+            return False
 
 
 class Tunnel:
@@ -182,6 +198,20 @@ class Tunnel:
             self._report("", problem)
             self._stopped.wait(RETRY_SECONDS)
 
+    def _announce(self, address: str, process: subprocess.Popen) -> None:
+        """Report the address when it works. Another one is tried if it never does."""
+        def wait(seconds: float) -> bool:
+            return self._stopped.wait(seconds) or process.poll() is not None
+
+        works = _wait_for_dns(address.removeprefix("https://"), wait)
+        if self._stopped.is_set() or process.poll() is not None:
+            return
+        if works:
+            self._report(address, "")
+        else:
+            log.warning("The new address did not start to work, so another one is used")
+            self._end(process)
+
     def _serve(self, program: str) -> None:
         # Settings for the user's own tunnels would stop a quick tunnel from working.
         settings = data_dir() / "tunnel.yml"
@@ -214,8 +244,10 @@ class Tunnel:
                 if found and not address and "api.trycloudflare.com" not in line:
                     address = found[0]
                 if address and CONNECTED in line:
-                    _wait_for_dns(address.removeprefix("https://"), self._stopped)
-                    self._report(address, "")
+                    # Beside this loop, which has to notice when cloudflared ends
+                    threading.Thread(
+                        target=self._announce, args=(address, process), daemon=True
+                    ).start()
                     break
             for _ in process.stderr:  # Keep reading, or cloudflared would block
                 pass

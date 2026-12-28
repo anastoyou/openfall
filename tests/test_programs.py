@@ -84,6 +84,47 @@ def test_the_tunnel_program_is_checked(monkeypatch, tmp_path, is_genuine):
         assert not list(tmp_path.iterdir())
 
 
+@pytest.mark.parametrize(
+    ("answers", "works"),
+    [
+        ([False, False, None, True], True),  # Slow, and one check failed
+        ([False] * 9, False),  # It never starts to work
+        ([None] * 9, True),  # The check is blocked on this network
+    ],
+)
+def test_an_address_is_shown_when_it_works(monkeypatch, answers, works):
+    clock = [0.0]
+    left = list(answers)
+    monkeypatch.setattr(tunnel.time, "monotonic", lambda: clock[0])
+    monkeypatch.setattr(tunnel, "_exists", lambda host: left.pop(0))
+
+    def wait(seconds):
+        clock[0] += 300 if works is False else 9
+        return False
+
+    assert tunnel._wait_for_dns("x.trycloudflare.com", wait) is works
+    if True in answers:
+        assert not left
+
+
+@pytest.mark.parametrize("ending", ["works", "never works", "ended", "stopped"])
+def test_only_a_working_address_is_reported(monkeypatch, ending):
+    reports, killed = [], []
+    link = tunnel.Tunnel(1, lambda *report: reports.append(report))
+
+    class Process:
+        def poll(self):
+            return 1 if ending == "ended" else None
+
+    if ending == "stopped":
+        link._stopped.set()
+    monkeypatch.setattr(tunnel, "_wait_for_dns", lambda *_: ending != "never works")
+    monkeypatch.setattr(link, "_end", killed.append)
+    link._announce("https://x.trycloudflare.com", Process())
+    assert reports == ([("https://x.trycloudflare.com", "")] if ending == "works" else [])
+    assert bool(killed) == (ending == "never works")
+
+
 @pytest.mark.skipif(sys.platform == "win32", reason="Windows uses a job object")
 def test_the_tunnel_ends_with_the_app(tmp_path):
     import time
