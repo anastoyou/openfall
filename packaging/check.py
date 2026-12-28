@@ -64,7 +64,7 @@ def main() -> None:
     ask("initialize", protocolVersion="2025-06-18")
     tools = ask("tools/list")["tools"]
     print(len(tools), "tools")
-    assert len(tools) == 60
+    assert len(tools) == 61
     use("system_info")
     use("run_command", command="echo hello")
     windows = use("list_windows")[0]["text"]
