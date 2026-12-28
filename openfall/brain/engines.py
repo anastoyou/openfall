@@ -1,4 +1,4 @@
-"""Finds an AI by itself: Claude Code, then a key in the environment, then Ollama."""
+"""Finds an AI by itself: Claude Code, then a key, then Ollama, then the free AI."""
 
 from __future__ import annotations
 
@@ -12,7 +12,7 @@ import openai
 
 from ..core.config import Settings, get_api_key
 from ..core.errors import AgentError
-from . import claude_code
+from . import claude_code, free
 
 OLLAMA = "http://127.0.0.1:11434"
 
@@ -43,6 +43,9 @@ PROVIDERS = {
         "OpenRouter", "https://openrouter.ai/api/v1/", model="openrouter/auto"
     ),
     "ollama": Provider("Ollama (on this computer)", OLLAMA + "/v1/", needs_key=False),
+    free.NAME: Provider(
+        "Free AI (OpenRouter)", "https://openrouter.ai/api/v1/", model=free.MODEL
+    ),
     "custom": Provider("Another OpenAI-compatible service", needs_key=False),
 }
 
@@ -84,11 +87,13 @@ async def choose(settings: Settings) -> Engine:
     model = await _ollama_model()
     if model:
         return Engine("ollama", settings.model or model, base_url=OLLAMA + "/v1/")
+    if get_api_key(free.NAME):
+        return await _engine(free.NAME, settings)
     if program:
         raise AgentError(claude_code.NOT_SIGNED_IN)
     raise AgentError(
-        "No AI was found on this computer. Install Claude Code or Ollama, or add an API "
-        "key in Settings."
+        "No AI was found on this computer. Install Claude Code or Ollama, connect the "
+        "free AI, or add an API key in Settings."
     )
 
 
@@ -107,9 +112,13 @@ async def _engine(name: str, settings: Settings) -> Engine:
     if not base_url:
         raise AgentError("Enter the address of the AI service in Settings.")
     key = get_api_key(name)
+    if name == free.NAME and not key:
+        raise AgentError("The free AI is not connected yet.")
     if details.needs_key and not key:
         raise AgentError(f"Add your {details.label} key in Settings first.")
     model = settings.model or details.model
+    if name == free.NAME:
+        model = free.allowed_model(model)
     if not model and name == "ollama" and not override:
         model = await _ollama_model()
         if not model:
@@ -130,7 +139,8 @@ async def _is_signed_in(program: str) -> bool:
 def create_client(engine: Engine) -> openai.AsyncOpenAI:
     return openai.AsyncOpenAI(
         api_key=engine.key or "not-needed", base_url=engine.base_url, timeout=300,
-        max_retries=3,
+        # Failed requests count towards the daily limit of the free AI.
+        max_retries=1 if engine.provider == free.NAME else 3,
     )
 
 
@@ -158,9 +168,12 @@ async def _model_names(engine: Engine) -> list[str]:
     client = create_client(engine)
     try:
         page = await client.models.list()
-        return sorted(item.id.removeprefix("models/") for item in page.data)
+        names = sorted(item.id.removeprefix("models/") for item in page.data)
+        if engine.provider == free.NAME:
+            return [free.MODEL, *(name for name in names if name.endswith(":free"))]
+        return names
     except openai.OpenAIError as exc:
-        raise friendly_error(exc) from exc
+        raise friendly_error(exc, engine.provider) from exc
     finally:
         await client.close()
 
@@ -191,8 +204,21 @@ async def list_models(settings: Settings) -> list[str]:
     return await _model_names(engine)
 
 
-def friendly_error(exc: Exception) -> AgentError:
-    if isinstance(exc, (openai.AuthenticationError, openai.PermissionDeniedError)):
+def friendly_error(exc: Exception, provider: str = "") -> AgentError:
+    is_free = provider == free.NAME
+    if is_free and isinstance(exc, openai.AuthenticationError):
+        text = "The free AI is no longer connected. Connect it again in Settings."
+    elif is_free and isinstance(exc, openai.RateLimitError):
+        text = (
+            "The free AI's limit was reached. Wait a minute and try again. If no requests "
+            "are left today, it works again after midnight UTC."
+        )
+    elif is_free and isinstance(exc, openai.NotFoundError):
+        text = (
+            "No free AI model is available now. Try again later, or allow free models at "
+            "openrouter.ai/settings/privacy."
+        )
+    elif isinstance(exc, (openai.AuthenticationError, openai.PermissionDeniedError)):
         text = "The AI service rejected the API key. Check it in Settings."
     elif isinstance(exc, openai.RateLimitError):
         text = "The AI service's usage limit was reached. Wait a while, then try again."

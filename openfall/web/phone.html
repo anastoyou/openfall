@@ -19,6 +19,10 @@
     <symbol id="i-close" viewBox="0 0 24 24"><path d="m6 6 12 12M18 6 6 18"/></symbol>
     <symbol id="i-check" viewBox="0 0 24 24"><path d="m5 12.5 4.5 4.5L19 7.5"/></symbol>
     <symbol id="i-sound" viewBox="0 0 24 24"><path d="M4 10v4h4l5 4V6L8 10Zm12.500-.5a4 4 0 0 1 0 5M19 7a8 8 0 0 1 0 10"/></symbol>
+    <symbol id="i-clip" viewBox="0 0 24 24"><path d="m19.500 11.500-7.800 7.800a5 5 0 0 1-7-7l8.200-8.200a3.300 3.300 0 0 1 4.700 4.700l-8 8a1.600 1.600 0 0 1-2.400-2.300l7-7"/></symbol>
+    <symbol id="i-file" viewBox="0 0 24 24"><path d="M13 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V9Zm0 0v6h6"/></symbol>
+    <symbol id="i-phone" viewBox="0 0 24 24"><path d="M8 3h8a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2Zm3 15h2"/></symbol>
+    <symbol id="i-save" viewBox="0 0 24 24"><path d="M12 4v11m-5-5 5 5 5-5M5 20h14"/></symbol>
     <symbol id="i-speed" viewBox="0 0 24 24"><path d="M5.600 18a9 9 0 1 1 12.800 0M12 13l4-4.500"/></symbol>
     <symbol id="i-mic" viewBox="0 0 24 24"><path d="M12 15a3 3 0 0 0 3-3V6a3 3 0 0 0-6 0v6a3 3 0 0 0 3 3Zm6-3a6 6 0 0 1-12 0M12 18v3"/></symbol>
     <symbol id="i-send" viewBox="0 0 24 24"><path d="M12 19V5m-6 6 6-6 6 6"/></symbol>
@@ -56,6 +60,7 @@
       <button id="close-drawer" class="icon" aria-label="Close"><svg><use href="#i-close"/></svg></button>
     </div>
     <button class="row new-chat"><svg><use href="#i-new"/></svg><span>New chat</span></button>
+    <div id="sources"></div>
     <div id="chats"><i class="skeleton"></i><i class="skeleton"></i><i class="skeleton"></i><i class="skeleton"></i></div>
     <label id="speed-row" class="row" hidden>
       <svg><use href="#i-speed"/></svg><span>Speed</span>
@@ -74,7 +79,10 @@
     <section id="messages" aria-live="polite"></section>
     <div id="dots" role="status" aria-label="Working" hidden><i></i><i></i><i></i></div>
     <div id="approvals"></div>
+    <div id="attached"></div>
     <form id="composer" class="field">
+      <input type="file" id="file-input" multiple hidden>
+      <button type="button" id="attach" class="round" aria-label="Attach files"><svg><use href="#i-clip"/></svg></button>
       <textarea id="input" rows="1" aria-label="Message" placeholder="Message your computer"></textarea>
       <button type="button" id="mic" class="round" aria-label="Hold to speak"><svg><use href="#i-mic"/></svg></button>
       <button id="send" class="round primary" aria-label="Send" disabled><svg><use href="#i-send"/></svg></button>

@@ -8,13 +8,15 @@ let engine = null;  // The AI that was found, or what is missing
 let conversation = null;
 let busy = false;
 let recording = 'off';
+let running = null;  // The chat whose task is running
+shownSource = 'computer';
 let audio = null;
 let speechNumber = 0;
 
 const EXAMPLES = [
-  'Set the volume to 30%',
-  'How much free space is left on this computer?',
-  'Find the newest PDF in my Downloads folder',
+  ['sound', 'Set the volume to 30%'],
+  ['disk', 'How much free space is left on this computer?'],
+  ['file', 'Find the newest PDF in my Downloads folder'],
 ];
 
 async function api(method, path, body) {
@@ -55,9 +57,10 @@ function append(element) {
 
 function show(item) {
   if (trackWork(item)) return;
+  if (item.type === 'user') { append(userMessage(item)); return; }
+  if (item.type === 'file') { append(sentFile(item)); return; }
   const message = make('div', 'message ' + item.type);
-  if (item.type === 'user') message.append(make('span', '', item.text));
-  else addFormatted(message, item.text);
+  addFormatted(message, item.text);
   if (item.type === 'reply') {
     const read = make('button', 'read quiet', 'Read aloud');
     read.onclick = attempt(() => speak(item.text));
@@ -73,6 +76,7 @@ async function findEngine() {
   if (conversation === null) showWelcome();
   engine = await getJson('GET', 'engine');
   showSpeed();
+  showFreeLeft();
   if (conversation === null) showWelcome();
 }
 
@@ -88,44 +92,88 @@ function setupCard() {
   };
   if (engine.claude_code) add('Sign in to Claude Code', () => api('POST', 'setup', {action: 'login'}), true);
   else add('Install Claude Code', () => api('POST', 'setup', {action: 'install'}), true);
+  // Claude comes first. This is for people who do not have it.
+  add('Connect free AI', connectFree);
   add('Use an API key', openSettings);
   add('Check again', findEngine);
-  card.append(actions);
+  card.append(actions, make('p', 'engine', FREE_NOTE));
   return card;
+}
+
+const FREE_NOTE = 'The free AI uses your own free OpenRouter account and has a daily limit. ' +
+  'Your messages and screenshots go to free AI services, which may keep them and train on them.';
+async function connectFree() {
+  await api('POST', 'free/connect');
+  notice('Sign in and agree in your browser, then come back here.');
+}
+
+// How many requests the free AI still allows today.
+async function showFreeLeft() {
+  const box = $('free-left');
+  if (engine?.provider !== 'free') { box.hidden = true; return; }
+  const today = await getJson('GET', 'free').catch(() => null);
+  box.hidden = !today || engine?.provider !== 'free';
+  if (today) box.textContent = `${today.left} of ${today.limit} free requests left today`;
 }
 
 function showWelcome() {
   work = null;
   const box = make('div', 'welcome');
-  box.append(make('h1', '', 'What should your computer do?'));
+  const mark = make('img', 'mark');
+  mark.src = '/web/icon.png';
+  mark.alt = '';
+  box.append(mark, make('h1', '', 'What should your computer do?'));
   if (!engine) {
     box.append(make('p', '', 'Looking for an AI on this computer…'));
   } else if (!engine.ready) {
     box.append(setupCard());
   } else {
-    box.append(make('p', '', 'Type or speak, in any language.'));
+    box.append(make('p', '', 'Type, speak or drop a file here, in any language.'));
     box.append(make('p', 'engine', `Using ${engine.label}${engine.model ? ': ' + engine.model : ''}`));
     const examples = make('div', 'examples');
-    for (const text of EXAMPLES) {
-      const button = make('button', '', text);
+    for (const [sign, text] of EXAMPLES) {
+      const button = make('button');
+      button.append(icon(sign), make('span', '', text));
       button.onclick = attempt(() => ask(text));
       examples.append(button);
     }
-    box.append(examples);
+    box.append(examples, make('p', 'downloads'));
   }
   if (state.limits) box.append(make('p', 'engine', state.limits));
   $('messages').replaceChildren(box);
+  showDownloads();
+}
+
+// How often OpenFall was downloaded, according to GitHub. It counts up the first time.
+let downloads = null;
+let counted = false;
+function showDownloads() {
+  const line = document.querySelector('.downloads');
+  if (!line || !downloads) return;
+  const write = count => { line.textContent = `${count.toLocaleString()} ${count === 1 ? 'download' : 'downloads'} so far`; };
+  if (counted || matchMedia('(prefers-reduced-motion: reduce)').matches) { write(downloads); return; }
+  counted = true;
+  const began = performance.now();
+  const step = now => {
+    const part = Math.min((now - began) / 1400, 1);
+    write(Math.round(downloads * (1 - (1 - part) ** 3)));
+    if (part < 1 && line.isConnected) requestAnimationFrame(step);
+  };
+  requestAnimationFrame(step);
 }
 
 // Chats
 
 function renderChats() {
-  $('chats').replaceChildren(...state.conversations.map(chat => {
+  const chats = state.conversations.filter(chat => chat.source === shownSource);
+  $('sources').replaceChildren(sourceTabs(state.conversations, renderChats));
+  $('chats').replaceChildren(...chats.map(chat => {
     const row = make('div', 'chat' + (chat.id === conversation ? ' active' : ''));
     const open = make('button', '', chat.title);
     open.title = chat.title;
     open.onclick = attempt(() => openChat(chat.id));
-    const remove = make('button', '', '×');
+    const remove = make('button');
+    remove.append(icon('close'));
     remove.setAttribute('aria-label', 'Delete chat: ' + chat.title);
     remove.onclick = attempt(async () => {
       if (!confirm('Delete this chat permanently?')) return;
@@ -134,8 +182,11 @@ function renderChats() {
       await refresh();
     });
     row.append(open, remove);
+    if (chat.id === running) open.append(make('i', 'dot'));
     return row;
   }));
+  if (!chats.length) $('chats').append(make('p', 'none', shownSource === 'phone'
+    ? 'Chats that you start on a phone will be here.' : 'Your chats will be here.'));
 }
 
 async function refresh() {
@@ -155,6 +206,7 @@ function newChat() {
 async function openChat(id) {
   const items = await getJson('GET', 'conversations/' + id);
   conversation = id;
+  shownSource = state.conversations.find(chat => chat.id === id)?.source ?? shownSource;
   stopSpeaking();
   $('messages').replaceChildren();
   replay(items, busy);
@@ -225,7 +277,8 @@ async function speakThenListen(text) {
 
 const listen = action => {
   if (action === 'start') stopSpeaking();
-  return api('POST', 'record', {action, conversation});
+  const files = action === 'start' ? attached.map(file => file.id).filter(Boolean) : [];
+  return api('POST', 'record', {action, conversation, files});
 };
 
 // Phone
@@ -446,10 +499,12 @@ const handlers = {
   },
   user(event) {
     busy = true;
-    lastRequest = event.text;
+    running = event.conversation;
+    lastRequest = {text: event.text, files: event.files.map(file => file.id)};
+    filesWereSent(event.files);
     startedAt = Date.now();
     stopSpeaking();
-    if (conversation === null) {
+    if (conversation === null && !event.from_phone) {  // A new chat on a phone stays there
       conversation = event.conversation;
       $('messages').replaceChildren();
     }
@@ -457,7 +512,19 @@ const handlers = {
   },
   idle() {
     busy = false;
+    running = null;
+    if (state) renderChats();
     finishWork('Ended');
+    showFreeLeft();
+  },
+  engine() {  // The free AI was connected in the browser
+    if (!state) return;
+    attempt(async () => {
+      await refresh();
+      if ($('settings').open) { form.provider.value = state.settings.provider; renderProviderFields(); }
+      await findEngine();
+      if (engine.ready) notice(`Connected. Using ${engine.label}.`);
+    })();
   },
   speed(event) {  // It may have been changed on a phone
     if (!state) return;
@@ -497,7 +564,7 @@ function receive(event) {
   handlers[event.type]?.(event);
   if (event.conversation !== undefined && event.conversation === conversation) {
     showPartial(event.type === 'partial' ? event.text : '');
-    if (['user', 'progress', 'reply', 'error'].includes(event.type)) show(event);
+    if (['user', 'progress', 'reply', 'error', 'file'].includes(event.type)) show(event);
     if (event.type === 'tool_start') addStep(event);
     if (event.type === 'tool_end') {
       const steps = [...document.querySelectorAll('.step.running')];
@@ -553,6 +620,16 @@ function renderProviderFields() {
   $('keys').replaceChildren(...withKey.map(name => {
     const details = state.providers[name];
     const row = make('div', 'key');
+    if (name === 'free') {
+      row.append(make('p', '', details.has_key ? 'The free AI is connected.' : FREE_NOTE));
+      const connect = make('button', '', details.has_key ? 'Connect again' : 'Connect free AI');
+      connect.type = 'button';
+      connect.onclick = settingsAttempt(async () => {
+        await api('POST', 'free/connect');
+        $('test-result').textContent = 'Sign in and agree in your browser, then come back here.';
+      });
+      row.append(connect);
+    }
     const label = make('label', '', `${details.label} key`);
     const input = make('input');
     input.type = 'password';
@@ -561,7 +638,7 @@ function renderProviderFields() {
     input.placeholder = details.key_saved ? 'Saved. Enter a new key to replace it.'
       : details.has_key ? 'Found on this computer' : 'Paste your key';
     label.append(input);
-    row.append(label);
+    if (name !== 'free') row.append(label);
     if (details.key_saved) {
       const remove = make('button', 'danger', 'Remove');
       remove.type = 'button';
@@ -569,6 +646,7 @@ function renderProviderFields() {
         await api('DELETE', 'keys/' + name);
         await refresh();
         renderProviderFields();
+        attempt(findEngine)();
       });
       row.append(remove);
     }
@@ -679,24 +757,34 @@ $('test-connection').onclick = settingsAttempt(async () => {
 function resizeInput() {
   const input = $('input');
   input.style.height = 'auto';
-  input.style.height = input.scrollHeight + 2 + 'px';
+  input.style.height = input.scrollHeight + 'px';
+  attachedChanged();
 }
 
-async function ask(text) {
-  if (!text || busy) return false;
-  await api('POST', 'chat', {text, conversation});
+// On this computer a file is shown in its folder. It is not opened, because it could be a program.
+const fileAction = {label: 'Show in folder', sign: 'folder', run: file => api('POST', `files/${file.id}/reveal`)};
+function attachedChanged() {
+  $('send').disabled = isCopying() || !($('input').value.trim() || attached.length);
+}
+
+async function ask(text, files = []) {
+  if (!(text || files.length) || busy) return false;
+  await api('POST', 'chat', {text, conversation, files});
   return true;
 }
 
 $('composer').onsubmit = event => {
   event.preventDefault();
   attempt(async () => {
-    if (!await ask($('input').value.trim())) return;
+    if (isCopying()) throw new Error('Wait until the files are copied.');
+    if (!await ask($('input').value.trim(), attached.map(file => file.id))) return;
     $('input').value = '';
     resizeInput();
   })();
 };
 $('input').oninput = resizeInput;
+prepareAttaching();
+attachedChanged();
 $('input').onkeydown = event => {
   if (event.key === 'Enter' && !event.shiftKey && !event.isComposing) {
     event.preventDefault();
@@ -747,6 +835,10 @@ attempt(async () => {
   $('open-phone').hidden = !state.phone;
   newChat();
   connect();
+  getJson('GET', 'downloads').then(({count}) => {
+    downloads = count;
+    showDownloads();
+  }).catch(() => {});  // Only a nice thing to know
   await findEngine();
 })();
 // Installing or signing in happens in another window, so look again on the way back.

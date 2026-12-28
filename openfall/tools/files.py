@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import io
 import os
 import shutil
 import time
@@ -9,11 +10,13 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any
 
+from PIL import Image, ImageOps
 from send2trash import send2trash
 
+from openfall.core.attachments import uploads_folder
 from openfall.core.config import data_dir
 from openfall.core.permissions import Risk
-from openfall.core.registry import ToolError, tool
+from openfall.core.registry import ToolError, ToolResult, tool
 from openfall.desktop import desktop
 
 PRIVATE_NAMES = {
@@ -26,6 +29,7 @@ STARTUP_NAMES = {
     ".zshrc", ".zprofile", ".zshenv",
 }
 MAX_READ_BYTES = 200_000
+IMAGE_SIDE = 1568  # AI services make larger pictures smaller
 
 
 def _path(value: str) -> Path:
@@ -48,6 +52,8 @@ def _names(path: Path) -> set[str]:
 
 def _is_protected(path: Path) -> bool:
     """Places where a change could affect the system, startup or this app's safety."""
+    if uploads_folder().resolve() in path.parents:
+        return False  # Copies that the user attached to a chat
     roots = [data_dir().resolve(), *(Path(root).resolve() for root in desktop.protected)]
     if any(path.is_relative_to(root) for root in roots):
         return True
@@ -151,6 +157,33 @@ def read_text_file(path: str) -> dict[str, Any]:
     else:
         text = data.decode("utf-8-sig", errors="replace")
     return {"text": text, "truncated": truncated}
+
+
+@tool(risk=_read_risk)
+def view_image(path: str) -> ToolResult:
+    """Look at a picture file."""
+    file = _existing(path)
+    try:
+        with Image.open(file) as picture:
+            size = picture.size
+            picture.thumbnail((IMAGE_SIDE, IMAGE_SIDE))
+            buffer = io.BytesIO()
+            ImageOps.exif_transpose(picture).convert("RGB").save(buffer, "PNG")
+    except (OSError, ValueError, Image.DecompressionBombError) as exc:
+        raise ToolError("That is not a picture that can be opened.") from exc
+    return ToolResult(True, {"width": size[0], "height": size[1]}, buffer.getvalue())
+
+
+@tool(risk=_read_risk)
+def send_file(path: str) -> ToolResult:
+    """Show a file in the chat, where the user can save it, also on their phone.
+
+    Only files that the user asked for. Put several files or a folder in a zip file first.
+    """
+    file = _existing(path)
+    if not file.is_file():
+        raise ToolError("That is a folder. Put it in a zip file, then send that.")
+    return ToolResult(True, f"The user now sees {file.name} in the chat.", file=str(file))
 
 
 @tool(risk=_write_risk)

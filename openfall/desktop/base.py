@@ -102,6 +102,10 @@ class Desktop:
         """Open an address, file or folder in its default app."""
         raise self._missing("Opening files")
 
+    def reveal(self, path: Path) -> None:
+        """Show a file in the file manager, without opening the file itself."""
+        self.open(str(path.parent))
+
     def folders(self) -> dict[str, str]:
         home = Path.home()
         names = ("Desktop", "Documents", "Downloads", "Pictures", "Music", "Videos")

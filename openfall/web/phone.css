@@ -105,8 +105,8 @@ main { flex: 1; min-height: 0; display: flex; flex-direction: column; }
   background: var(--panel); border-radius: 12px; padding: 12px; margin: 8px 0; overflow: auto;
   max-height: 200px; white-space: pre-wrap; font-size: 13px;
 }
-.message.user { display: flex; justify-content: flex-end; white-space: pre-wrap; }
-.message.user span { background: var(--raised); border-radius: 20px 20px 6px 20px; padding: 9px 15px; max-width: 85%; }
+.message.user { display: flex; flex-direction: column; align-items: flex-end; gap: 6px; }
+.message.user > span { white-space: pre-wrap; background: var(--raised); border-radius: 20px 20px 6px 20px; padding: 9px 15px; max-width: 85%; }
 .message.progress { color: var(--soft); }
 .message.error { padding: 10px 14px 2px; border-radius: 14px; background: #43231f; color: #ffd3ca; }
 .welcome {
@@ -150,6 +150,36 @@ main { flex: 1; min-height: 0; display: flex; flex-direction: column; }
 .actions .button { padding-inline: 8px; gap: 6px; font-size: 15px; white-space: nowrap; }
 .approval pre { background: var(--bg); }
 
+/* Files */
+.file {
+  display: flex; align-items: center; gap: 10px; width: min(100%, 340px); padding: 8px; border: 1px solid var(--line);
+  border-radius: 14px; background: var(--panel);
+}
+.file-picture { flex: none; width: 44px; height: 44px; display: grid; place-items: center; overflow: hidden; border-radius: 9px; background: var(--raised); color: var(--accent); }
+.file-picture img { width: 100%; height: 100%; object-fit: cover; }
+.file-words { flex: 1; min-width: 0; line-height: 1.3; }
+.file-words > * { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 14px; }
+.file-words small { color: var(--soft); font-size: 12px; }
+.file-button { flex: none; display: flex; align-items: center; gap: 6px; padding: 7px 11px; border-radius: 10px; background: var(--raised); font-size: 13px; font-weight: 600; }
+.file-button svg, .file-remove svg { width: 17px; height: 17px; }
+.file-remove { flex: none; width: 32px; height: 32px; padding: 0; display: grid; place-items: center; border-radius: 50%; }
+.file.copying { opacity: .6; }
+.file.copying .file-picture { animation: fade 1.2s infinite ease-in-out; }
+.message .files { display: grid; gap: 6px; justify-items: end; width: 100%; }
+#attached:not(:empty) { display: flex; gap: 8px; overflow-x: auto; }
+#attached .file { flex: none; width: auto; max-width: 280px; }
+
+/* Where a chat was started */
+.tabs { display: flex; gap: 3px; padding: 3px; border-radius: 12px; background: var(--bg); }
+.tabs button {
+  flex: 1; min-width: 0; display: flex; align-items: center; justify-content: center; gap: 7px; padding: 7px 6px; border: 0;
+  border-radius: 9px; background: none; color: var(--soft); font-size: 14px;
+}
+.tabs button[aria-pressed=true] { background: var(--raised); color: var(--text); font-weight: 600; }
+.tabs svg { width: 17px; height: 17px; }
+.tabs small { font-size: 12px; font-weight: 400; color: var(--soft); }
+#attached:not(:empty) { padding: 0 12px 4px; }
+
 /* Text boxes */
 .field {
   flex: none; display: flex; align-items: flex-end; gap: 6px; margin: 6px 12px 12px; padding: 6px;
@@ -158,7 +188,8 @@ main { flex: 1; min-height: 0; display: flex; flex-direction: column; }
 #chat > .field { width: calc(100% - 24px); margin-inline: auto; }
 .field:focus-within { border-color: var(--accent); }
 #input, #type-text { flex: 1; min-width: 0; height: 40px; max-height: 140px; resize: none; padding: 8px 6px 8px 12px; line-height: 24px; outline: none; }
-::placeholder { color: var(--soft); opacity: 1; }
+#input { padding-left: 2px; }
+::placeholder { color: var(--soft); opacity: 1; white-space: nowrap; }
 #mic { touch-action: none; -webkit-touch-callout: none; }
 #mic.listening { background: var(--danger); color: #2b0d07; animation: listen 1.2s infinite; }
 @keyframes listen { from { box-shadow: 0 0 0 0 #ff8d7899; } to { box-shadow: 0 0 0 16px #ff8d7800; } }

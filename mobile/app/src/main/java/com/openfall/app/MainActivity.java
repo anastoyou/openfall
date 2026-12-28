@@ -2,7 +2,9 @@ package com.openfall.app;
 
 import android.Manifest;
 import android.app.Activity;
+import android.app.DownloadManager;
 import android.content.ActivityNotFoundException;
+import android.content.ClipData;
 import android.content.Intent;
 import android.content.SharedPreferences;
 import android.content.pm.PackageManager;
@@ -11,6 +13,7 @@ import android.graphics.Color;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
+import android.os.Environment;
 import android.os.Handler;
 import android.os.Looper;
 import android.view.Gravity;
@@ -18,6 +21,7 @@ import android.view.View;
 import android.view.ViewGroup;
 import android.view.WindowInsets;
 import android.webkit.PermissionRequest;
+import android.webkit.ValueCallback;
 import android.webkit.WebChromeClient;
 import android.webkit.WebResourceError;
 import android.webkit.WebResourceRequest;
@@ -29,11 +33,13 @@ import android.widget.Button;
 import android.widget.FrameLayout;
 import android.widget.LinearLayout;
 import android.widget.TextView;
+import android.widget.Toast;
 
 import com.google.zxing.integration.android.IntentIntegrator;
 import com.google.zxing.integration.android.IntentResult;
 
 import java.util.Arrays;
+import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
 /**
@@ -44,7 +50,12 @@ public class MainActivity extends Activity {
     private static final Pattern CODE =
             Pattern.compile("https://[a-z0-9-]+\\.trycloudflare\\.com/#[A-Za-z0-9_-]{20,100}");
     private static final String ADDRESS = "address";
+    // The second form is for names with letters other than English ones
+    private static final Pattern FILE_NAME =
+            Pattern.compile("filename=\"([^\"]+)\"|filename\\*=utf-8''([^;]+)",
+                    Pattern.CASE_INSENSITIVE);
     private static final int MICROPHONE = 1;
+    private static final int FILES = 2;
     private static final int RETRIES = 6;
     private static final int RETRY_MS = 2500;
 
@@ -60,6 +71,7 @@ public class MainActivity extends Activity {
     private boolean failed;
     private boolean gaveUp;
     private PermissionRequest waitingForMicrophone;
+    private ValueCallback<Uri[]> waitingForFiles;
 
     @Override
     protected void onCreate(Bundle state) {
@@ -96,7 +108,9 @@ public class MainActivity extends Activity {
         settings.setAllowContentAccess(false);
         settings.setUserAgentString(settings.getUserAgentString() + " OpenFallPhone/1.0");
         view.setWebViewClient(new Pages());
-        view.setWebChromeClient(new Microphone());
+        view.setWebChromeClient(new Questions());
+        view.setDownloadListener((url, agent, disposition, type, length) ->
+                save(Uri.parse(url), disposition));
         return view;
     }
 
@@ -182,6 +196,10 @@ public class MainActivity extends Activity {
 
     @Override
     protected void onActivityResult(int request, int result, Intent data) {
+        if (request == FILES) {
+            filesChosen(result == RESULT_OK ? data : null);
+            return;
+        }
         IntentResult code = IntentIntegrator.parseActivityResult(request, result, data);
         if (code == null) {
             super.onActivityResult(request, result, data);
@@ -285,9 +303,70 @@ public class MainActivity extends Activity {
         }
     }
 
-    // Microphone
+    // Files
 
-    private class Microphone extends WebChromeClient {
+    private void filesChosen(Intent data) {
+        if (waitingForFiles == null) {
+            return;
+        }
+        Uri[] files = null;
+        if (data != null && data.getClipData() != null) {
+            ClipData several = data.getClipData();
+            files = new Uri[several.getItemCount()];
+            for (int i = 0; i < files.length; i++) {
+                files[i] = several.getItemAt(i).getUri();
+            }
+        } else if (data != null && data.getData() != null) {
+            files = new Uri[] {data.getData()};
+        }
+        waitingForFiles.onReceiveValue(files);
+        waitingForFiles = null;
+    }
+
+    private void save(Uri file, String disposition) {
+        if (!isComputer(file)) {
+            return;
+        }
+        String name = "OpenFall file";
+        Matcher found = FILE_NAME.matcher(disposition == null ? "" : disposition);
+        if (found.find()) {
+            name = found.group(1) != null ? found.group(1) : Uri.decode(found.group(2));
+        }
+        name = name.replaceAll("[/\\\\]", "_");
+        DownloadManager.Request request = new DownloadManager.Request(file)
+                .setTitle(name)
+                .setNotificationVisibility(
+                        DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED);
+        if (Build.VERSION.SDK_INT >= 29) {
+            request.setDestinationInExternalPublicDir(Environment.DIRECTORY_DOWNLOADS, name);
+        } else {  // Older versions need a permission for the shared folder
+            request.setDestinationInExternalFilesDir(
+                    this, Environment.DIRECTORY_DOWNLOADS, name);
+        }
+        getSystemService(DownloadManager.class).enqueue(request);
+        Toast.makeText(this, "Saving " + name, Toast.LENGTH_SHORT).show();
+    }
+
+    // What the page asks for: the microphone and files
+
+    private class Questions extends WebChromeClient {
+        @Override
+        public boolean onShowFileChooser(WebView view, ValueCallback<Uri[]> answer,
+                                         FileChooserParams params) {
+            filesChosen(null);  // An earlier question that was never answered
+            waitingForFiles = answer;
+            Intent choose = params.createIntent();
+            choose.putExtra(Intent.EXTRA_ALLOW_MULTIPLE,
+                    params.getMode() == FileChooserParams.MODE_OPEN_MULTIPLE);
+            try {
+                startActivityForResult(choose, FILES);
+            } catch (ActivityNotFoundException noFileApp) {
+                waitingForFiles = null;
+                return false;
+            }
+            return true;
+        }
+
         @Override
         public void onPermissionRequest(PermissionRequest request) {
             boolean onlySound = Arrays.equals(request.getResources(),

@@ -55,7 +55,7 @@ async def work(task: Task, engine: Engine) -> str:
         return await _loop(task, engine, client)
     except openai.OpenAIError as exc:
         log.warning("AI request failed: %s", exc)
-        raise friendly_error(exc) from exc
+        raise friendly_error(exc, engine.provider) from exc
     finally:
         await client.close()
 

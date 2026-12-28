@@ -41,6 +41,7 @@ class ToolResult:
     ok: bool
     content: Any
     image_png: bytes | None = None
+    file: str = ""  # The full path of a file to show in the chat
 
     def text(self) -> str:
         """What the AI model and the interface see."""
@@ -166,6 +167,9 @@ class ToolRegistry:
         if item.name in self._tools:
             raise ValueError(f"A tool named {item.name} already exists")
         self._tools[item.name] = item
+
+    def remove(self, name: str) -> None:
+        self._tools.pop(name, None)
 
     def add_module(self, module: ModuleType) -> int:
         functions = [

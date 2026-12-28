@@ -13,6 +13,7 @@ import io
 import logging
 import secrets
 import socket
+import time
 import wave
 import zlib
 from typing import TYPE_CHECKING, Any, Literal
@@ -24,6 +25,7 @@ from fastapi.responses import FileResponse, JSONResponse, Response
 from pydantic import BaseModel, Field
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 
+from .core.attachments import MAX_FILES
 from .core.config import Effort, resource
 from .core.errors import AgentError
 from .core.registry import ToolError
@@ -53,6 +55,7 @@ HEADERS = {
     "Cache-Control": "no-store",
 }
 MAX_VOICE_BYTES = 8_000_000
+LINK_SECONDS = 120
 SCREEN_SIDE = 1440
 SCREEN_QUALITY = 55
 Fraction = Field(default=0, ge=0, le=1)
@@ -63,9 +66,10 @@ class PairBody(BaseModel):
 
 
 class ChatBody(BaseModel):
-    text: str = Field(min_length=1, max_length=50_000)
+    text: str = Field(max_length=50_000)  # May be empty when there are files
     conversation: int | None = None
     note: str = Field(default="", max_length=20_000)  # What else may have been said
+    files: list[str] = Field(default=[], max_length=MAX_FILES)
 
 
 class ApprovalBody(BaseModel):
@@ -101,6 +105,7 @@ class RemoteLink:
         self.port = 0
         self._code = ""
         self._tokens: set[str] = set()
+        self._links: dict[str, tuple[str, float]] = {}
         self._sockets: set[WebSocket] = set()
         self._server: uvicorn.Server | None = None
         self._serving: asyncio.Task | None = None
@@ -175,9 +180,28 @@ class RemoteLink:
         given = token.encode()
         return any(secrets.compare_digest(given, known.encode()) for known in self._tokens)
 
+    def link(self, identifier: str) -> str:
+        """An address that saves one file, because a phone's download cannot send a token.
+
+        It works for a short time. The Android app asks twice: first the page, then the
+        phone's own download service.
+        """
+        now = time.monotonic()
+        self._links = {key: item for key, item in self._links.items() if item[1] > now}
+        secret = secrets.token_urlsafe(32)
+        self._links[secret] = (identifier, now + LINK_SECONDS)
+        return f"/files/{secret}"
+
+    def linked_file(self, secret: str) -> str:
+        identifier, until = self._links.get(secret, ("", 0.0))
+        if until < time.monotonic():
+            raise HTTPException(404, "This link has ended. Save the file again.")
+        return identifier
+
     async def disconnect(self) -> None:
         """Withdraw access from every phone."""
         self._tokens.clear()
+        self._links.clear()
         self._new_code()
         for connection in list(self._sockets):
             try:
@@ -314,7 +338,12 @@ def create_phone_app(phone: RemoteLink) -> FastAPI:
 
     @app.get("/api/state", dependencies=private)
     async def state():
-        return {"conversations": service.store.conversations()[:50]}
+        chats = service.store.conversations()
+        return {"conversations": [
+            chat
+            for source in ("phone", "computer")
+            for chat in [row for row in chats if row["source"] == source][:50]
+        ]}
 
     @app.get("/api/conversations/{conversation}", dependencies=private)
     async def items(conversation: int):
@@ -323,9 +352,31 @@ def create_phone_app(phone: RemoteLink) -> FastAPI:
     @app.post("/api/chat", dependencies=private)
     async def chat(body: ChatBody):
         chat = service.start_chat(
-            body.text, body.conversation, body.note, from_phone=True
+            body.text, body.conversation, body.note, from_phone=True, files=body.files
         )
         return {"conversation": chat}
+
+    @app.post("/api/files", dependencies=private)
+    async def attach(request: Request, x_file_name: str = Header("file")):
+        return await service.receive_file(request, x_file_name)
+
+    @app.get("/api/files/{identifier}", dependencies=private)
+    async def file(identifier: str):
+        return service.file_response(identifier)
+
+    @app.delete("/api/files/{identifier}", dependencies=private)
+    async def detach(identifier: str):
+        service.forget_file(identifier)
+        return {"ok": True}
+
+    @app.post("/api/files/{identifier}/link", dependencies=private)
+    async def link(identifier: str):
+        service.file(identifier)
+        return {"link": phone.link(identifier)}
+
+    @app.get("/files/{secret}")
+    async def save_file(secret: str):
+        return service.file_response(phone.linked_file(secret), download=True)
 
     @app.post("/api/stop", dependencies=private)
     async def stop():

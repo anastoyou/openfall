@@ -28,6 +28,10 @@ CREATE TABLE IF NOT EXISTS checkpoints (
 CREATE TABLE IF NOT EXISTS sessions (
     conversation INTEGER PRIMARY KEY REFERENCES conversations(id) ON DELETE CASCADE,
     session TEXT NOT NULL, seen INTEGER NOT NULL);
+CREATE TABLE IF NOT EXISTS files (
+    id TEXT PRIMARY KEY,
+    conversation INTEGER REFERENCES conversations(id) ON DELETE CASCADE,
+    call TEXT NOT NULL, name TEXT NOT NULL, path TEXT NOT NULL, size INTEGER NOT NULL);
 CREATE INDEX IF NOT EXISTS messages_by_conversation ON messages(conversation, id);
 """
 
@@ -43,6 +47,12 @@ class MemoryStore:
         self.path = path or data_dir() / "memory.db"
         with self._connect() as db:
             db.executescript(SCHEMA)
+            columns = db.execute("PRAGMA table_info(conversations)")
+            if "source" not in {row["name"] for row in columns}:  # Chats from before 0.4.0
+                db.execute(
+                    "ALTER TABLE conversations "
+                    "ADD COLUMN source TEXT NOT NULL DEFAULT 'computer'"
+                )
 
     @contextmanager
     def _connect(self) -> Iterator[sqlite3.Connection]:
@@ -89,11 +99,12 @@ class MemoryStore:
         with self._connect() as db:
             return db.execute("DELETE FROM memories WHERE id = ?", (memory,)).rowcount > 0
 
-    def new_conversation(self, title: str) -> int:
+    def new_conversation(self, title: str, source: str = "computer") -> int:
+        """The source is where the chat was started: "computer" or "phone"."""
         with self._connect() as db:
             return db.execute(
-                "INSERT INTO conversations (title, updated) VALUES (?, ?)",
-                (title.strip()[:80] or "New chat", _now()),
+                "INSERT INTO conversations (title, updated, source) VALUES (?, ?, ?)",
+                (title.strip()[:80] or "New chat", _now(), source),
             ).lastrowid
 
     def conversations(self) -> list[dict[str, Any]]:
@@ -119,6 +130,39 @@ class MemoryStore:
                 (conversation,),
             )
             return [json.loads(row["data"]) for row in rows]
+
+    # Files. The call is the tool call that sent the file, or empty for an attached one.
+
+    def add_file(
+        self, identifier: str, path: Path, conversation: int | None = None, call: str = ""
+    ) -> dict[str, Any]:
+        row = (identifier, conversation, call, path.name, str(path), path.stat().st_size)
+        with self._connect() as db:
+            db.execute("INSERT INTO files VALUES (?, ?, ?, ?, ?, ?)", row)
+        return self.file(identifier)
+
+    def file(self, identifier: str) -> dict[str, Any] | None:
+        with self._connect() as db:
+            row = db.execute("SELECT * FROM files WHERE id = ?", (identifier,)).fetchone()
+        return dict(row) if row else None
+
+    def files(self, conversation: int | None) -> list[dict[str, Any]]:
+        """The files of a chat. None stands for those that were never sent."""
+        with self._connect() as db:
+            query = "SELECT * FROM files WHERE conversation IS ?"
+            rows = db.execute(query, (conversation,))
+            return [dict(row) for row in rows]
+
+    def attach(self, identifiers: list[str], conversation: int) -> None:
+        with self._connect() as db:
+            db.executemany(
+                "UPDATE files SET conversation = ? WHERE id = ?",
+                [(conversation, identifier) for identifier in identifiers],
+            )
+
+    def forget_file(self, identifier: str) -> None:
+        with self._connect() as db:
+            db.execute("DELETE FROM files WHERE id = ?", (identifier,))
 
     def checkpoint(self, conversation: int) -> tuple[str, int]:
         """The summary of the oldest messages, and how many messages it covers."""

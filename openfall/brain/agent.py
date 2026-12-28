@@ -5,10 +5,13 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+import secrets
 from collections import Counter
 from collections.abc import Awaitable, Callable, Coroutine
+from pathlib import Path
 from typing import Any
 
+from ..core.attachments import describe
 from ..core.config import Settings
 from ..core.errors import AgentError
 from ..core.memory import MemoryStore
@@ -98,6 +101,11 @@ class Task:
                 {"type": "tool_end", "ok": result.ok, "summary": summary, **event}
             )
         self.save({"role": "tool", "tool_call_id": identifier, "content": result.text()})
+        if result.ok and result.file:
+            row = self.store.add_file(
+                secrets.token_urlsafe(12), Path(result.file), self.conversation, identifier
+            )
+            await self.emit({"type": "file", "file": describe(row)})
         return result
 
     async def _run(self, name: str, arguments: dict[str, Any]) -> ToolResult:
@@ -173,7 +181,7 @@ class Agent:
         emit: Emit = _ignore,
         note: str = "",
     ) -> str:
-        from . import api, claude_code, engines
+        from . import api, claude_code, engines, free
 
         if self.busy:
             raise AgentError("Another task is still running.")
@@ -184,6 +192,9 @@ class Agent:
         try:
             await emit({"type": "thinking"})
             engine = await task.or_stop(engines.choose(self.settings))
+            if engine.provider == free.NAME:
+                steps = min(self.settings.max_steps, free.MAX_STEPS)
+                task.settings = self.settings.model_copy(update={"max_steps": steps})
             work = claude_code.work if engine.provider == "claude-code" else api.work
             reply = await work(task, engine)
         except Stopped:

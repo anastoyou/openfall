@@ -14,9 +14,12 @@ import socket
 import sys
 import threading
 import time
+import webbrowser
 from collections.abc import AsyncIterator, Callable
+from pathlib import Path
 from typing import Any, Literal
 
+import httpx
 import uvicorn
 from fastapi import (
     Depends,
@@ -32,8 +35,17 @@ from pydantic import BaseModel, Field
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 
 from . import __version__, hotkey, mcp
-from .brain import claude_code, engines
+from .brain import claude_code, engines, free
 from .brain.agent import Agent
+from .core.attachments import (
+    MAX_FILES,
+    PICTURES,
+    describe,
+    remove_upload,
+    save_upload,
+    split_files,
+    with_files,
+)
 from .core.config import (
     LANGUAGES,
     Effort,
@@ -49,12 +61,12 @@ from .core.config import (
 from .core.errors import AgentError
 from .core.memory import MemoryStore
 from .core.permissions import ApprovalRequest, PermissionGate
-from .core.registry import ToolRegistry
+from .core.registry import ToolError, ToolRegistry
 from .core.schedule import ScheduleStore
 from .core.voice import VOICES, Recorder, synthesize, transcribe
 from .desktop import desktop
 from .remote import RemoteLink
-from .update import Updater
+from .update import Updater, count_downloads
 from .window import NoWindow
 
 log = logging.getLogger(__name__)
@@ -62,6 +74,7 @@ log = logging.getLogger(__name__)
 SCHEDULE_CHECK_SECONDS = 10
 SEND_SECONDS = 5
 KEEP_ALIVE_SECONDS = 15
+COUNT_SECONDS = 60 * 60
 SCHEDULED_NOTE = (
     "[The program started this scheduled task. The user asked for it earlier and may not "
     "be at the PC. If it is a reminder, just say it.]"
@@ -75,8 +88,8 @@ WEB_FILES = {
 }
 SECURITY_HEADERS = {
     "Content-Security-Policy": (
-        "default-src 'self'; connect-src 'self' ws://127.0.0.1:*; media-src blob:; "
-        "object-src 'none'; base-uri 'none'; frame-ancestors 'none'"
+        "default-src 'self'; img-src 'self' blob:; connect-src 'self' ws://127.0.0.1:*; "
+        "media-src blob:; object-src 'none'; base-uri 'none'; frame-ancestors 'none'"
     ),
     "X-Content-Type-Options": "nosniff",
     "Referrer-Policy": "no-referrer",
@@ -85,13 +98,15 @@ SECURITY_HEADERS = {
 
 
 class ChatBody(BaseModel):
-    text: str = Field(min_length=1, max_length=50_000)
+    text: str = Field(max_length=50_000)  # May be empty when there are files
     conversation: int | None = None
+    files: list[str] = Field(default=[], max_length=MAX_FILES)
 
 
 class RecordBody(BaseModel):
     action: Literal["start", "stop", "cancel"]
     conversation: int | None = None
+    files: list[str] = Field(default=[], max_length=MAX_FILES)
 
 
 class ApprovalBody(BaseModel):
@@ -120,13 +135,19 @@ class FlyoutBody(BaseModel):
     on: bool
 
 
-def history_items(messages: list[dict[str, Any]]) -> list[dict[str, Any]]:
+def history_items(
+    messages: list[dict[str, Any]], files: list[dict[str, Any]] = ()
+) -> list[dict[str, Any]]:
     """Turn stored messages into what the interface shows."""
+    attached = {row["path"]: describe(row) for row in files if not row["call"]}
+    sent = {row["call"]: describe(row) for row in files if row["call"]}
     results = {m["tool_call_id"]: m["content"] for m in messages if m["role"] == "tool"}
     items: list[dict[str, Any]] = []
     for message in messages:
         if message["role"] == "user":
-            items.append({"type": "user", "text": message["content"]})
+            text, paths = split_files(message["content"])
+            known = [attached[path] for path in paths if path in attached]
+            items.append({"type": "user", "text": text, "files": known})
         elif message["role"] == "assistant":
             calls = message.get("tool_calls", [])
             if message["content"]:
@@ -144,6 +165,8 @@ def history_items(messages: list[dict[str, Any]]) -> list[dict[str, Any]]:
                         "summary": result[:500],
                     }
                 )
+                if call["id"] in sent:
+                    items.append({"type": "file", "file": sent[call["id"]]})
     return items
 
 
@@ -164,9 +187,14 @@ class Service:
         plugins.mkdir(exist_ok=True)
         self.plugin_errors = self.registry.load_plugins(plugins)
         self.agent = Agent(self.registry, self.store, self.settings)
+        self.port = 0  # Set by the server
+        self._sign_in = free.SignIn()
         self.busy = False
         self.recording = "off"
         self._record_action = ""
+        self._downloads: tuple[float, int] | None = None
+        for row in self.store.files(None):  # Attached before the last exit, but not sent
+            self.forget_file(row["id"])
         self._sockets: set[WebSocket] = set()
         self._send_lock = asyncio.Lock()
         self._pending: dict[str, tuple[asyncio.Future, dict[str, Any]]] = {}
@@ -277,7 +305,8 @@ class Service:
     def history(self, conversation: int) -> list[dict[str, Any]]:
         if not self.has_conversation(conversation):
             raise HTTPException(404, "That chat no longer exists")
-        return history_items(self.store.messages(conversation))
+        files = self.store.files(conversation)
+        return history_items(self.store.messages(conversation), files)
 
     def start_chat(
         self,
@@ -285,20 +314,30 @@ class Service:
         conversation: int | None,
         note: str = "",
         from_phone: bool = False,
+        files: list[str] = (),
     ) -> int:
         text = text.strip()
-        if not text:
+        if not text and not files:
             raise AgentError("The message is empty.")
         if self.busy:
             raise AgentError("Another task is still running.")
+        rows = [self.store.file(identifier) for identifier in files]
+        for row in rows:
+            # A file of another chat stays there, and one that was sent belongs to its task.
+            if not row or row["call"] or row["conversation"] not in (None, conversation):
+                raise AgentError("An attached file is no longer there. Attach it again.")
         if conversation is None or not self.has_conversation(conversation):
-            conversation = self.store.new_conversation(text)
+            title = text or ", ".join(row["name"] for row in rows)
+            source = "phone" if from_phone else "computer"
+            conversation = self.store.new_conversation(title, source)
+        self.store.attach(list(files), conversation)
         self.busy = True
-        self.start_work(self._chat(conversation, text, note, from_phone))
+        self.start_work(self._chat(conversation, text, note, from_phone, rows))
         return conversation
 
     async def _chat(
-        self, conversation: int, text: str, note: str, from_phone: bool
+        self, conversation: int, text: str, note: str, from_phone: bool,
+        files: list[dict[str, Any]],
     ) -> None:
         details = {"conversation": conversation, "from_phone": from_phone}
 
@@ -307,7 +346,9 @@ class Service:
 
         try:
             await self._tell_window(self.window.working, True)
-            await emit({"type": "user", "text": text})
+            shown = [describe(row) for row in files]
+            await emit({"type": "user", "text": text, "files": shown})
+            text = with_files(text, [row["path"] for row in files])
             gate = PermissionGate(self.ask, self.settings.permission_mode)
             await self.agent.run(conversation, text, gate, emit, note)
         except AgentError as exc:
@@ -321,6 +362,47 @@ class Service:
             await self._tell_window(self.window.working, False)
             self.busy = False
             await emit({"type": "idle"})
+
+    # Files
+
+    async def receive_file(self, request: Request, name: str) -> dict[str, Any]:
+        identifier, path = await save_upload(name, request.stream())
+        return describe(self.store.add_file(identifier, path))
+
+    def file(self, identifier: str) -> dict[str, Any]:
+        row = self.store.file(identifier)
+        if row is None or not Path(row["path"]).is_file():
+            raise HTTPException(404, "That file is no longer there.")
+        return row
+
+    def file_response(self, identifier: str, download: bool = False) -> FileResponse:
+        row = self.file(identifier)
+        kind = PICTURES.get(Path(row["name"]).suffix.lower())
+        if kind and not download:
+            return FileResponse(row["path"], media_type=kind)
+        return FileResponse(
+            row["path"], media_type="application/octet-stream", filename=row["name"]
+        )
+
+    def forget_file(self, identifier: str) -> None:
+        """Only for a file that was attached but not sent."""
+        row = self.store.file(identifier)
+        if row and row["conversation"] is None:
+            self.store.forget_file(identifier)
+            remove_upload(row["path"])
+
+    async def downloads(self) -> int | None:
+        """How often OpenFall was downloaded, according to GitHub."""
+        if not self.settings.check_updates:
+            return None  # The user does not want questions to GitHub
+        if self._downloads is None or time.monotonic() - self._downloads[0] > COUNT_SECONDS:
+            try:
+                count = await asyncio.to_thread(count_downloads)
+            except (httpx.HTTPError, KeyError, ValueError, TypeError) as exc:
+                log.info("Could not ask for the number of downloads: %s", exc)
+                return self._downloads[1] if self._downloads else None
+            self._downloads = (time.monotonic(), count)
+        return self._downloads[1]
 
     async def run_schedules(self) -> None:
         """Start scheduled tasks when their time comes, one at a time."""
@@ -353,7 +435,9 @@ class Service:
 
     # Voice
 
-    async def record(self, action: str, conversation: int | None) -> None:
+    async def record(
+        self, action: str, conversation: int | None, files: list[str] = ()
+    ) -> None:
         if action != "start":
             self._record_action = action
             return
@@ -369,14 +453,16 @@ class Service:
         except BaseException:
             self.recording = "off"
             raise
-        self.start_work(self._listen(recorder, conversation))
+        self.start_work(self._listen(recorder, conversation, files))
 
     async def _set_recording(self, state: str, nothing_said: bool = False) -> None:
         self.recording = state
         event = {"type": "recording", "state": state, "nothing_said": nothing_said}
         await self.broadcast(event)
 
-    async def _listen(self, recorder: Recorder, conversation: int | None) -> None:
+    async def _listen(
+        self, recorder: Recorder, conversation: int | None, files: list[str]
+    ) -> None:
         text = note = ""
         failed = False
         try:
@@ -406,7 +492,7 @@ class Service:
             await self._set_recording("off", not (text or failed or cancelled))
         if text:
             try:
-                self.start_chat(text, conversation, note)
+                self.start_chat(text, conversation, note, files=files)
             except AgentError as exc:
                 await self.broadcast({"type": "notice", "text": str(exc)})
 
@@ -448,6 +534,21 @@ class Service:
             has_claude = bool(claude_code.find_program())
             return {"ready": False, "problem": str(exc), "claude_code": has_claude}
 
+    async def connect_free(self) -> None:
+        """Open the sign-in page in the user's own browser."""
+        url = self._sign_in.start(self.port)
+        if not await asyncio.to_thread(webbrowser.open, url):
+            raise AgentError("The browser could not be opened.")
+
+    async def free_connected(self, code: str, state: str) -> None:
+        await self._sign_in.finish(code, state)
+        if self.settings.provider not in ("auto", free.NAME):
+            # The chosen service did not work. Claude Code still comes first.
+            changes = {"provider": "auto", "model": "", "base_url": ""}
+            self.update_settings(self.settings.model_copy(update=changes))
+        engines.forget()
+        await self.broadcast({"type": "engine"})
+
     def update_settings(self, settings: Settings) -> None:
         settings.save()
         self.settings = settings
@@ -479,8 +580,11 @@ class Service:
 
     def delete_conversation(self, conversation: int) -> None:
         session, _ = self.store.session(conversation)
+        attached = [row for row in self.store.files(conversation) if not row["call"]]
         self.store.delete_conversation(conversation)
         claude_code.forget_session(session)
+        for row in attached:
+            remove_upload(row["path"])
 
     # Tools for Claude Code, while it works on a task
 
@@ -504,7 +608,7 @@ async def _keep_alive(work: Any) -> AsyncIterator[str]:
 
 def create_app(service: Service) -> FastAPI:
     app = FastAPI(docs_url=None, redoc_url=None, openapi_url=None)
-    app.add_middleware(TrustedHostMiddleware, allowed_hosts=["127.0.0.1"])
+    app.add_middleware(TrustedHostMiddleware, allowed_hosts=["127.0.0.1", "localhost"])
 
     def valid(token: str) -> bool:
         return secrets.compare_digest(token.encode(), service.token.encode())
@@ -520,6 +624,7 @@ def create_app(service: Service) -> FastAPI:
         return response
 
     @app.exception_handler(AgentError)
+    @app.exception_handler(ToolError)
     async def agent_error(_, exc):
         return JSONResponse({"detail": str(exc)}, status_code=409)
 
@@ -532,6 +637,16 @@ def create_app(service: Service) -> FastAPI:
         if name not in WEB_FILES:
             raise HTTPException(404, "Not found")
         return FileResponse(WEB / name, media_type=WEB_FILES[name])
+
+    @app.get("/free/connected")
+    async def free_connected(code: str = "", state: str = ""):
+        """The browser comes back here. It has no token, so the state is checked instead."""
+        try:
+            await service.free_connected(code, state)
+            text, status = "The free AI is connected. You can close this page.", 200
+        except AgentError as exc:
+            text, status = str(exc), 409
+        return Response(text, status, media_type="text/plain; charset=utf-8")
 
     @app.websocket("/ws")
     async def events(websocket: WebSocket, token: str = ""):
@@ -579,6 +694,15 @@ def create_app(service: Service) -> FastAPI:
         claude_code.open_setup(body.action)
         return {"ok": True}
 
+    @app.post("/api/free/connect", dependencies=private)
+    async def connect_free():
+        await service.connect_free()
+        return {"ok": True}
+
+    @app.get("/api/free", dependencies=private)
+    async def free_requests():
+        return await free.requests_left()
+
     @app.post("/api/show", dependencies=private)
     async def show():
         """Another start of the app brings this one to the front."""
@@ -624,7 +748,31 @@ def create_app(service: Service) -> FastAPI:
 
     @app.post("/api/chat", dependencies=private)
     async def chat(body: ChatBody):
-        return {"conversation": service.start_chat(body.text, body.conversation)}
+        chat = service.start_chat(body.text, body.conversation, files=body.files)
+        return {"conversation": chat}
+
+    @app.post("/api/files", dependencies=private)
+    async def attach(request: Request, x_file_name: str = Header("file")):
+        return await service.receive_file(request, x_file_name)
+
+    @app.get("/api/files/{identifier}", dependencies=private)
+    async def file(identifier: str):
+        return service.file_response(identifier)
+
+    @app.delete("/api/files/{identifier}", dependencies=private)
+    async def detach(identifier: str):
+        service.forget_file(identifier)
+        return {"ok": True}
+
+    @app.post("/api/files/{identifier}/reveal", dependencies=private)
+    async def reveal(identifier: str):
+        path = Path(service.file(identifier)["path"])
+        await asyncio.to_thread(desktop.reveal, path)
+        return {"ok": True}
+
+    @app.get("/api/downloads", dependencies=private)
+    async def downloads():
+        return {"count": await service.downloads()}
 
     @app.post("/api/stop", dependencies=private)
     async def stop():
@@ -637,7 +785,7 @@ def create_app(service: Service) -> FastAPI:
 
     @app.post("/api/record", dependencies=private)
     async def record(body: RecordBody):
-        await service.record(body.action, body.conversation)
+        await service.record(body.action, body.conversation, body.files)
         return {"ok": True}
 
     @app.post("/api/speak", dependencies=private)
@@ -711,7 +859,7 @@ class LocalServer:
         service.remote.available = phone
         self._socket = socket.socket()
         self._socket.bind(("127.0.0.1", port))
-        self.port = self._socket.getsockname()[1]
+        self.port = service.port = self._socket.getsockname()[1]
         service.agent.tools_url = f"http://127.0.0.1:{self.port}/mcp"
         self.loop: asyncio.AbstractEventLoop | None = None
         self._server = uvicorn.Server(

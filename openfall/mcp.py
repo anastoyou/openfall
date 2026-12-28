@@ -78,6 +78,7 @@ async def answer(
 
 async def serve_stdio(registry: ToolRegistry) -> None:
     """One JSON message per line. The client asks its user before it calls a tool."""
+    registry.remove("send_file")  # There is no chat here to send it to
     gate = PermissionGate(mode="allow_all")
     running: set[asyncio.Task] = set()
     output = sys.stdout.buffer

@@ -56,14 +56,6 @@ const withSpinner = (button, action) => attempt(async event => {
   try { await action(event); } finally { button.classList.remove('loading'); }
 });
 
-function icon(name) {
-  const [picture, use] = ['svg', 'use'].map(tag => document.createElementNS('http://www.w3.org/2000/svg', tag));
-  picture.setAttribute('aria-hidden', 'true');
-  use.setAttribute('href', '#i-' + name);
-  picture.append(use);
-  return picture;
-}
-
 let socket = null;
 function connect() {
   if (!token || (socket && socket.readyState < 2)) return;
@@ -96,9 +88,10 @@ function append(element) {
 
 function show(item) {
   if (trackWork(item)) return;
+  if (item.type === 'user') { append(userMessage(item)); return; }
+  if (item.type === 'file') { append(sentFile(item)); return; }
   const message = make('div', 'message ' + item.type);
-  if (item.type === 'user') message.append(make('span', '', item.text));
-  else addFormatted(message, item.text);
+  addFormatted(message, item.text);
   append(message);
   offerNext(item);
 }
@@ -142,6 +135,7 @@ function newChat() {
 // The list of chats
 
 let chats = null;  // Not known yet
+shownSource = 'phone';
 function dayOf(time) {
   const ago = Math.round((new Date().setHours(0, 0, 0, 0) - new Date(time).setHours(0, 0, 0, 0)) / 864e5);
   return ago < 1 ? 'Today' : ago === 1 ? 'Yesterday' : ago <= 7 ? 'Last 7 days' : 'Older';
@@ -152,7 +146,8 @@ function showChats() {
   if (!chats) return;
   const list = [];
   let day = '';
-  for (const chat of chats) {
+  $('sources').replaceChildren(sourceTabs(chats, showChats));
+  for (const chat of chats.filter(item => item.source === shownSource)) {
     if (dayOf(chat.updated) !== day) {
       day = dayOf(chat.updated);
       list.push(make('h2', '', day));
@@ -167,7 +162,7 @@ function showChats() {
     });
     list.push(row);
   }
-  $('chats').replaceChildren(...(list.length ? list : [make('p', '', 'Your chats will be here.')]));
+  $('chats').replaceChildren(...(list.length ? list : [make('p', '', shownSource === 'phone' ? 'Chats that you start on a phone will be here.' : 'Chats that you start on the computer will be here.')]));
 }
 function closeDrawer() {
   $('drawer').close();
@@ -216,6 +211,7 @@ for (const button of document.querySelectorAll('.new-chat')) {
 async function openChat(id, quiet = false) {
   const turn = ++opening;
   conversation = id;
+  shownSource = chats?.find(chat => chat.id === id)?.source ?? shownSource;
   if (!quiet) {
     const lines = make('div', 'placeholder');
     lines.setAttribute('role', 'status');
@@ -304,10 +300,11 @@ const handlers = {
   async user(event) {
     busy = true;
     running = event.conversation;
-    lastRequest = event.text;
+    lastRequest = {text: event.text, files: event.files.map(file => file.id)};
+    filesWereSent(event.files);
     startedAt = Date.now();
     mine = Boolean(event.from_phone);
-    if (conversation === null) {
+    if (conversation === null && event.from_phone) {  // A new chat on the computer stays there
       conversation = event.conversation;
       $('messages').replaceChildren();
     }
@@ -327,7 +324,7 @@ function receive(event) {
   work?.catch?.(error => notice(error.message));
   if (event.conversation !== undefined && event.conversation === conversation) {
     showPartial(event.type === 'partial' ? event.text : '');
-    if (['user', 'progress', 'reply', 'error'].includes(event.type)) show(event);
+    if (['user', 'progress', 'reply', 'error', 'file'].includes(event.type)) show(event);
     if (event.type === 'tool_start') addStep(event);
     if (event.type === 'tool_end') {
       const step = [...document.querySelectorAll('.step.running')].find(item => item.dataset.call === event.id);
@@ -338,12 +335,12 @@ function receive(event) {
   updateStatus(event.type === 'thinking' ? 'Thinking…' : '');
 }
 
-async function ask(text, note = '') {
+async function ask(text, files = [], note = '') {
   if (busy) return;
   stopSpeaking();
   $('dots').hidden = false;
   try {
-    await api('POST', 'chat', {text, conversation, note});
+    await api('POST', 'chat', {text, conversation, note, files});
   } catch (error) {
     showDots();
     throw error;
@@ -352,14 +349,32 @@ async function ask(text, note = '') {
 
 const sendMessage = withSpinner($('send'), async () => {
   const text = $('input').value.trim();
-  if (!text || busy) return;
+  if (!(text || attached.length) || busy) return;
+  if (isCopying()) throw new Error('Wait until the files are copied.');
   // What the speech service also heard goes along, unless the words were edited
   const note = heard?.text === text ? heard.note : '';
-  await ask(text, note);
+  await ask(text, attached.map(file => file.id), note);
   heard = null;
   $('input').value = '';
   $('input').oninput();
 });
+// The phone saves a file from an address that works for a short time.
+const fileAction = {
+  label: 'Save', sign: 'save',
+  async run(file) {
+    const {link} = await getJson('POST', `files/${file.id}/link`);
+    const save = make('a');
+    save.href = link;
+    save.download = file.name;
+    document.body.append(save);
+    save.click();
+    save.remove();
+  },
+};
+function attachedChanged() {
+  $('send').disabled = isCopying() || !($('input').value.trim() || attached.length);
+}
+prepareAttaching();
 $('composer').onsubmit = event => {
   event.preventDefault();
   sendMessage();
@@ -367,7 +382,7 @@ $('composer').onsubmit = event => {
 $('input').oninput = () => {
   $('input').style.height = '';
   $('input').style.height = $('input').scrollHeight + 'px';
-  $('send').disabled = !$('input').value.trim();
+  attachedChanged();
 };
 $('stop').onclick = attempt(async () => {
   $('stop').classList.add('loading');  // Until the task has ended

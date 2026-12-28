@@ -11,7 +11,7 @@ brain/   an engine runs the task
     |
 core/registry.py ---- core/permissions.py: ask first?
     |
-tools/   60 tools, plus plugins
+tools/   62 tools, plus plugins
     |
 desktop/ windows.py, macos.py, linux.py with x11.py
 ```
@@ -30,11 +30,17 @@ desktop/ windows.py, macos.py, linux.py with x11.py
 
 ## A task
 
-1. The message is saved, and `engines.choose` picks the AI.
+1. The message is saved, and `engines.choose` picks the AI. The free one (`free.py`) comes last.
 2. The AI answers or calls tools. Each call is checked, given a risk level and, if needed,
    shown to the user for approval.
 3. Results and errors go back to the AI, which goes on or tries another way.
 4. The task ends with an answer, a stop, or the step limit in Settings.
+
+## Files in a chat
+
+An attached file is copied to `files` in the data folder, and its place is added to the
+message, so every AI can find it. The copy is deleted with its chat. `send_file` shows a file
+in the chat without copying it. A phone saves it from an address that works for two minutes.
 
 ## Claude Code as the engine
 

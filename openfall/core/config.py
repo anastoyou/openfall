@@ -29,6 +29,7 @@ KEY_VARIABLES = {
     "openai": ("OPENAI_API_KEY",),
     "gemini": ("GEMINI_API_KEY", "GOOGLE_API_KEY"),
     "openrouter": ("OPENROUTER_API_KEY",),
+    "free": ("OPENROUTER_API_KEY",),
 }
 
 # Languages of the free speech service. The first one of a language is its default.
@@ -102,7 +103,7 @@ class Settings(BaseModel):
 
     provider: Literal[
         "auto", "claude-code", "anthropic", "openai", "gemini", "openrouter",
-        "ollama", "custom",
+        "ollama", "free", "custom",
     ] = "auto"
     model: str = ""
     base_url: str = ""

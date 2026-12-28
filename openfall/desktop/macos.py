@@ -148,6 +148,9 @@ class MacDesktop(Desktop):
     def open(self, target: str) -> None:
         self.program("open", target)
 
+    def reveal(self, path: Path) -> None:
+        self.program("open", "-R", str(path))
+
     def folders(self) -> dict[str, str]:
         result = super().folders()
         result["Videos"] = str(Path.home() / "Movies")

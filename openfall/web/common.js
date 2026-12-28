@@ -9,6 +9,14 @@ function make(tag, className, text) {
   return element;
 }
 
+function icon(name) {
+  const [picture, use] = ['svg', 'use'].map(tag => document.createElementNS('http://www.w3.org/2000/svg', tag));
+  picture.setAttribute('aria-hidden', 'true');
+  use.setAttribute('href', '#i-' + name);
+  picture.append(use);
+  return picture;
+}
+
 // Messages. Model text is only ever inserted as text, never as HTML.
 
 function addInline(parent, text) {
@@ -120,6 +128,7 @@ const ACTIONS = {
   save_skill: a => named('Saving the skill', shorten(a.name), ''),
   schedule_task: () => 'Scheduling a task',
   scroll: () => 'Scrolling',
+  send_file: a => named('Sending', fileName(a.path), 'a file'),
   set_brightness: a => named('Setting the brightness to', `${a.percent}%`),
   set_element_text: () => 'Filling in a field',
   set_theme: a => named('Changing the theme to', shorten(a.theme)),
@@ -128,6 +137,7 @@ const ACTIONS = {
   system_info: () => 'Checking this computer',
   type_text: () => 'Typing',
   user_folders: () => 'Finding your folders',
+  view_image: a => named('Looking at', fileName(a.path), 'a picture'),
   wait_until: () => 'Waiting until it is ready',
   write_clipboard: () => 'Copying to the clipboard',
   write_text_file: a => named('Writing', fileName(a.path), 'a file'),
@@ -144,7 +154,7 @@ function actionLabel(name, values) {
 
 let work = null;  // The line of the task that is shown last, until the task ends
 let startedAt = 0;  // Unknown for a task that began before this page was opened
-let lastRequest = '';
+let lastRequest = {text: '', files: []};
 
 function openWork() {
   if (work) return work;
@@ -245,13 +255,13 @@ function trackWork(item) {
 
 // One button under the last message, for what the user most likely wants next.
 function offerNext(item) {
-  const [label, text] = hasPaused(item) ? ['Continue', 'continue']
+  const [label, request] = hasPaused(item) ? ['Continue', {text: 'continue', files: []}]
     : item.type === 'error' ? ['Try again', lastRequest] : [];
-  if (!text) return;
+  if (!label) return;
   document.querySelector('.follow-up')?.remove();
   const row = make('div', 'follow-up');
   const button = make('button', 'button primary', label);
-  button.onclick = attempt(() => ask(text));
+  button.onclick = attempt(() => ask(request.text, request.files));
   row.append(button);
   append(row);
 }
@@ -265,4 +275,165 @@ function replay(items, live) {
   if (!live) finishWork('Ended');
   startedAt = began;
   renderWork();
+}
+
+// Files. Both pages have their own api, token, and fileAction for the button on a file.
+
+const MAX_FILES = 10;
+const MAX_FILE_BYTES = 100e6;
+let attached = [];  // For the next message. Without an id while they are being copied
+
+const sizeText = bytes => bytes < 1000 ? `${bytes} B` : bytes < 1e6 ? `${Math.round(bytes / 1000)} KB` : `${(bytes / 1e6).toFixed(1)} MB`;
+
+function fileCard(file, button) {
+  const card = make('div', 'file');
+  const picture = make('span', 'file-picture');
+  picture.append(icon('file'));
+  if (file.picture && file.id) {
+    api('GET', 'files/' + file.id).then(response => response.blob()).then(blob => {
+      const image = make('img');
+      image.alt = '';
+      image.src = URL.createObjectURL(blob);
+      image.onload = () => URL.revokeObjectURL(image.src);
+      picture.replaceChildren(image);
+    }).catch(() => {});  // The sign for a file stays
+  }
+  const words = make('span', 'file-words');
+  words.append(make('strong', '', file.name), make('small', '', sizeText(file.size)));
+  words.title = file.name;
+  card.append(picture, words);
+  if (button) card.append(button);
+  return card;
+}
+
+// A file in the chat, which was attached or which the assistant sent
+function chatFile(file) {
+  const {label, sign, run} = fileAction;
+  const button = make('button', 'file-button');
+  button.type = 'button';
+  button.append(icon(sign), make('span', '', label));
+  button.setAttribute('aria-label', `${label}: ${file.name}`);
+  button.onclick = attempt(() => run(file));
+  return fileCard(file, button);
+}
+
+function renderAttached() {
+  $('attached').replaceChildren(...attached.map(item => {
+    const remove = make('button', 'file-remove');
+    remove.type = 'button';
+    remove.setAttribute('aria-label', 'Remove ' + item.name);
+    remove.append(icon('close'));
+    remove.onclick = () => {
+      attached = attached.filter(other => other !== item);
+      if (item.id) api('DELETE', 'files/' + item.id).catch(() => {});
+      renderAttached();
+    };
+    const card = fileCard(item, remove);
+    card.classList.toggle('copying', !item.id);
+    return card;
+  }));
+  attachedChanged();
+}
+
+async function addFiles(files) {
+  const chosen = [...files];
+  const big = chosen.find(file => file.size > MAX_FILE_BYTES);
+  if (big) throw new Error(`${big.name} is too large. The limit is 100 MB.`);
+  if (attached.length + chosen.length > MAX_FILES) throw new Error(`Attach up to ${MAX_FILES} files to one message.`);
+  await Promise.all(chosen.map(async file => {
+    const item = {name: file.name || 'file', size: file.size};
+    attached.push(item);
+    renderAttached();
+    try {
+      const response = await fetch('/api/files', {
+        method: 'POST', body: file,
+        headers: {'X-OpenFall-Token': token, 'X-File-Name': encodeURIComponent(item.name), 'Content-Type': 'application/octet-stream'},
+      }).catch(() => { throw new Error(`${item.name} could not be copied. Try again.`); });
+      const data = await response.json().catch(() => ({}));
+      if (!response.ok) throw new Error(typeof data.detail === 'string' ? data.detail : `${item.name} could not be copied. Try again.`);
+      if (attached.includes(item)) Object.assign(item, data);
+      else api('DELETE', 'files/' + data.id).catch(() => {});  // Removed meanwhile
+    } catch (error) {
+      attached = attached.filter(other => other !== item);
+      throw error;
+    } finally {
+      renderAttached();
+    }
+  }));
+}
+
+// The files of a message that was sent leave the box.
+function filesWereSent(files = []) {
+  const sent = new Set(files.map(file => file.id));
+  if (!attached.some(item => sent.has(item.id))) return;
+  attached = attached.filter(item => !sent.has(item.id));
+  renderAttached();
+}
+const isCopying = () => attached.some(item => !item.id);
+
+function prepareAttaching() {
+  $('attach').onclick = () => $('file-input').click();
+  $('file-input').onchange = attempt(async event => {
+    const files = [...event.target.files];
+    event.target.value = '';  // So that the same file can be chosen again
+    await addFiles(files);
+  });
+  $('input').addEventListener('paste', attempt(async event => {
+    const files = [...event.clipboardData.files];
+    if (!files.length || event.clipboardData.getData('text')) return;
+    event.preventDefault();
+    await addFiles(files);
+  }));
+  let inside = 0;  // Entering an element inside the page counts again
+  const hasFiles = event => event.dataTransfer?.types.includes('Files');
+  const mark = change => {
+    inside = Math.max(0, change);
+    document.body.classList.toggle('dropping', inside > 0);
+  };
+  addEventListener('dragenter', event => { if (hasFiles(event)) mark(inside + 1); });
+  addEventListener('dragleave', event => { if (hasFiles(event)) mark(inside - 1); });
+  addEventListener('dragover', event => { if (hasFiles(event)) event.preventDefault(); });
+  addEventListener('drop', attempt(async event => {
+    if (!hasFiles(event)) return;
+    event.preventDefault();
+    mark(0);
+    await addFiles(event.dataTransfer.files);
+  }));
+}
+
+function userMessage(item) {
+  const message = make('div', 'message user');
+  if (item.files?.length) {
+    const files = make('div', 'files');
+    files.append(...item.files.map(chatFile));
+    message.append(files);
+  }
+  if (item.text) message.append(make('span', '', item.text));
+  return message;
+}
+function sentFile(item) {
+  const message = make('div', 'message sent');
+  message.append(chatFile(item.file));
+  return message;
+}
+
+// Chats that were started on the computer and on phones have a list each.
+
+let shownSource = '';
+function sourceTabs(chats, change) {
+  const tabs = make('div', 'tabs');
+  for (const [source, label, sign] of [['computer', 'Computer', 'screen'], ['phone', 'Phone', 'phone']]) {
+    const button = make('button');
+    button.type = 'button';
+    button.setAttribute('aria-pressed', source === shownSource);
+    button.append(icon(sign), make('span', '', label));
+    const count = chats.filter(chat => chat.source === source).length;
+    if (count) button.append(make('small', '', count));
+    button.onclick = () => {
+      shownSource = source;
+      change();
+    };
+    tabs.append(button);
+  }
+  return tabs;
 }

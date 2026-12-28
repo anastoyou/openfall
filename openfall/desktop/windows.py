@@ -11,6 +11,7 @@ from collections import deque
 from collections.abc import Iterator
 from contextlib import contextmanager
 from ctypes import wintypes
+from pathlib import Path
 from typing import Any
 
 import psutil
@@ -139,6 +140,10 @@ class WindowsDesktop(Desktop):
 
     def open(self, target: str) -> None:
         os.startfile(target)
+
+    def reveal(self, path: Path) -> None:
+        # A file name on Windows cannot contain a quotation mark.
+        subprocess.Popen(f'explorer.exe /select,"{path}"')
 
     def folders(self) -> dict[str, str]:
         from win32com.shell import shell, shellcon

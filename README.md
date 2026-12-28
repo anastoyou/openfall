@@ -9,7 +9,7 @@ You can also use it from your phone.
 It is free and open source, and needs no setup: it uses the AI you already have, such as
 Claude Code.
 
-![An example chat: OpenFall moves three PDFs into a new folder and opens the newest one](site/app-light.png)
+![An example chat: OpenFall moves three PDFs into a new folder and sends the newest one to the chat](site/app-light.png)
 
 ## Download
 
@@ -44,9 +44,14 @@ OpenFall looks for an AI on your computer and uses the first one it finds:
 2. An **API key** in the usual environment variables, or one you enter in Settings:
    Anthropic, OpenAI, Gemini or OpenRouter
 3. **Ollama** with a model that can use tools, which runs on your computer
+4. The **free AI**, if you connected it
 
-If there is none, OpenFall offers to install Claude Code for you. There is no server or
-account in between. OpenFall starts the `claude` program that you installed, which signs in
+If there is none, OpenFall offers to install Claude Code for you, or to **connect a free AI**.
+For that you sign in to your own free OpenRouter account in the browser. It allows about 50
+requests a day, each step of a task uses one, and a task pauses after 20 steps. Free AI
+services may keep what you send and train on it.
+
+OpenFall has no server in between. OpenFall starts the `claude` program that you installed, which signs in
 by itself, so OpenFall never sees your login. Your plan's limits and Anthropic's terms apply.
 
 ## What it can do
@@ -56,6 +61,8 @@ by itself, so OpenFall never sees your login. Your plan's limits and Anthropic's
 - **Browser:** open pages, read them and fill in forms, in a separate browser window
 - **Files, commands and settings:** find, read, write and move files, run commands, change
   the volume, brightness and theme
+- **Files in the chat:** attach files on the computer or the phone, or say "Send me the
+  newest invoice" and save it on your phone
 - **Voice:** speak instead of typing, in 39 languages, also hands-free
 - **Later and repeatedly:** "Every morning at 8, open my mail", or "Tell me when the
   download is done"
@@ -86,7 +93,7 @@ code works once, and access ends when you quit OpenFall.
 
 ## Use the tools in Claude Code and other programs
 
-OpenFall's 60 tools also work without its window, in any program that speaks MCP:
+OpenFall's 61 tools also work without its window, in any program that speaks MCP:
 
 ```
 claude mcp add openfall -- openfall mcp

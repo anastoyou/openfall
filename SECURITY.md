@@ -23,6 +23,8 @@ GitHub, not in a public issue.
 - **Your AI login:** OpenFall starts your own `claude` program, which signs in by itself.
   OpenFall does not read, copy or send its login. API keys you enter are kept in the
   system's password store, not in a file.
+- **Free AI:** you sign in on OpenRouter's own page. OpenFall receives a key for your account,
+  keeps it in the password store, and uses only free models with it.
 - **Files:** deleting moves items to the trash. Copying and moving never overwrite.
 - **Updates:** nothing is installed until you choose **Update now**. The download has to
   match the checksum that GitHub lists for it. That protects you from a damaged or swapped
@@ -48,7 +50,7 @@ OpenFall, until you turn it off in Settings.
 
 | Data | Goes to |
 | --- | --- |
-| Messages, tool results, screenshots, saved facts | The AI service you use. With Ollama, nobody |
+| Messages, tool results, screenshots, saved facts | The AI service you use. With Ollama, nobody. With the free AI, OpenRouter and the service it picks, which may keep them and train on them |
 | Voice recordings | Google's free web speech service, without an account |
 | Replies read aloud | Microsoft's online voice service |
 | Phone and remote access | Cloudflare, only while it is on |
@@ -66,6 +68,9 @@ your computer, and include the text of files that were read:
 
 ## Remaining risks
 
+- Files you attach are copied to OpenFall's folder until you delete the chat, and what the
+  AI reads of them goes to the AI service. A connected phone can save files from this computer
+  through the chat.
 - Web pages and documents can contain text that is meant to trick an AI model. The model is
   told to ignore such instructions, but that is not a guarantee. Approval is what protects
   you, so think before you choose "never".

@@ -59,6 +59,7 @@
     }
     .hero .main { background: #fff; color: #1b3f9e; }
     .hero .other { border: 2px solid #ffffff88; }
+    .pitch .count { font-size: 16px; opacity: .85; font-variant-numeric: tabular-nums; }
     .button:hover { filter: brightness(.94); }
     .shot { position: relative; }
     .shot img { width: min(100%, 960px); border-radius: 14px; box-shadow: 0 24px 60px #0a1f5a66; }
@@ -130,12 +131,13 @@
           <a class="button main" id="get" href="#download">Download</a>
           <a class="button other" href="https://github.com/anastoyou/openfall">See the code</a>
         </div>
+        <p class="count" id="count" hidden></p>
       </div>
     </div>
     <div class="shot wide">
         <picture>
           <source srcset="app-dark.png" media="(prefers-color-scheme: dark)">
-          <img src="app-light.png" width="1560" height="1080" alt="An example chat. The request: put the PDFs from my Downloads into a new folder called Invoices. OpenFall finds the files, creates the folder, moves three PDFs and lists them.">
+          <img src="app-light.png" width="1560" height="1080" alt="An example chat. The request: put the PDFs from my Downloads into a new folder called Invoices. OpenFall finds the files, creates the folder, moves three PDFs and lists them. Then it sends the newest one to the chat.">
         </picture>
     </div>
   </header>
@@ -271,6 +273,28 @@
       if (name) button.textContent = `Download for ${name}`;
       if (file) button.href = files + file;
     }
+    // The real number of downloads, from GitHub. Without an answer nothing is shown.
+    fetch('https://api.github.com/repos/anastoyou/openfall/releases?per_page=100')
+      .then(response => response.ok ? response.json() : [])
+      .then(releases => {
+        const total = releases.filter(release => !release.prerelease)
+          .flatMap(release => release.assets)
+          .filter(asset => asset.name !== 'SHA256SUMS.txt')
+          .reduce((sum, asset) => sum + asset.download_count, 0);
+        if (!total) return;
+        const line = document.getElementById('count');
+        const calm = matchMedia('(prefers-reduced-motion: reduce)').matches;
+        const began = performance.now();
+        const step = now => {
+          const part = calm ? 1 : Math.min((now - began) / 1400, 1);
+          const shown = Math.round(total * (1 - (1 - part) ** 3));
+          line.textContent = `${shown.toLocaleString()} ${shown === 1 ? 'download' : 'downloads'} so far`;
+          if (part < 1) requestAnimationFrame(step);
+        };
+        line.hidden = false;
+        requestAnimationFrame(step);
+      })
+      .catch(() => {});
   </script>
 </body>
 </html>

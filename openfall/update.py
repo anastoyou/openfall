@@ -125,6 +125,20 @@ def latest(file: str) -> Release:
     return release
 
 
+def count_downloads() -> int:
+    """All downloads of all releases. The nightly build starts from 0 each time."""
+    response = httpx.get(
+        ADDRESS.removesuffix("/latest"), params={"per_page": 100}, timeout=20,
+        headers={"Accept": "application/vnd.github+json"}, follow_redirects=True,
+    )
+    response.raise_for_status()
+    return sum(
+        asset["download_count"]
+        for release in response.json() if not release["prerelease"]
+        for asset in release["assets"] if asset["name"] != "SHA256SUMS.txt"
+    )
+
+
 def is_newer(version: str, than: str = __version__) -> bool:
     def numbers(text: str) -> list[int]:
         return [int(part) for part in re.findall(r"\d+", text)]
