@@ -3,8 +3,10 @@
 # On the main branch the results are also published. A new version number in
 # openfall/__init__.py becomes a release. Any other push updates the "nightly" release.
 #
-# When GitHub has no free machine, it cancels a job and nothing is published. Choose
-# "Re-run failed jobs" on the page of that build. An empty commit does not start a build.
+# When GitHub has no free machine, it cancels a job. Without a Mac with Apple silicon the
+# rest is still published, and without any other machine nothing is. In both cases choose
+# "Re-run failed jobs" on the page of that build. That adds the missing package to the
+# release. An empty commit does not start a build.
 name: Build
 
 on:
@@ -202,14 +204,22 @@ jobs:
 
   publish:
     needs: [test, package, android]
-    if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
+    if: ${{ !cancelled() && github.ref == 'refs/heads/main' && github.event_name != 'pull_request' }}
     runs-on: ubuntu-24.04
     permissions:
+      actions: read
       contents: write
       id-token: write
       attestations: write
     steps:
       - uses: actions/checkout@v7
+      - name: Check that nothing failed
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/jobs?per_page=100" |
+            python3 .github/ready.py
       - uses: actions/download-artifact@v8
         with:
           path: files
@@ -227,6 +237,16 @@ jobs:
           if ! gh release view "$version" >/dev/null 2>&1; then
             gh release create "$version" files/* --target "$GITHUB_SHA" \
               --title "OpenFall ${version#v}" --generate-notes
+            exit
+          fi
+          # This build was repeated, so only add what was missing. A file that is replaced
+          # would lose its number of downloads.
+          if [ "$(gh release view "$version" --json targetCommitish -q .targetCommitish)" = "$GITHUB_SHA" ]; then
+            gh release view "$version" --json assets -q '.assets[].name' > present.txt
+            for file in files/*; do
+              grep -qxF "$(basename "$file")" present.txt || gh release upload "$version" "$file"
+            done
+            gh release upload "$version" files/SHA256SUMS.txt --clobber
             exit
           fi
           gh release delete nightly --cleanup-tag --yes || true
