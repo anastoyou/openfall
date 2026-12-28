@@ -49,6 +49,21 @@ const attempt = action => async event => {
   try { await action(event); } catch (error) { notice(error.message); }
 };
 
+// A button shows a spinner until its work is done, and cannot be pressed twice
+const withSpinner = (button, action) => attempt(async event => {
+  if (button.classList.contains('loading')) return;
+  button.classList.add('loading');
+  try { await action(event); } finally { button.classList.remove('loading'); }
+});
+
+function icon(name) {
+  const [picture, use] = ['svg', 'use'].map(tag => document.createElementNS('http://www.w3.org/2000/svg', tag));
+  picture.setAttribute('aria-hidden', 'true');
+  use.setAttribute('href', '#i-' + name);
+  picture.append(use);
+  return picture;
+}
+
 let socket = null;
 function connect() {
   if (!token || (socket && socket.readyState < 2)) return;
@@ -73,29 +88,19 @@ document.addEventListener('visibilitychange', () => {
 
 function append(element) {
   const box = $('messages');
-  box.querySelector('.welcome')?.remove();
+  box.querySelector('.welcome, .placeholder')?.remove();
   const nearEnd = box.scrollHeight - box.scrollTop - box.clientHeight < 150;
   box.append(element);
   if (nearEnd) box.scrollTop = box.scrollHeight;
 }
 
-function addStep(item) {
-  const step = make('div', 'step running', toolLabel(item.tool));
-  step.dataset.call = item.id;
-  append(step);
-  return step;
-}
-function finishStep(step, item) {
-  step.className = 'step ' + (item.ok ? 'done' : 'failed');
-  step.textContent = toolLabel(item.tool) + (item.ok ? ' ✓' : ' – did not work');
-}
-
 function show(item) {
-  if (item.type === 'tool') { finishStep(addStep(item), item); return; }
+  if (trackWork(item)) return;
   const message = make('div', 'message ' + item.type);
   if (item.type === 'user') message.append(make('span', '', item.text));
   else addFormatted(message, item.text);
   append(message);
+  offerNext(item);
 }
 
 function showPartial(text) {
@@ -110,23 +115,131 @@ function showPartial(text) {
   $('messages').scrollTop = $('messages').scrollHeight;
 }
 
+// In the middle of an empty chat
+function welcome(...content) {
+  const box = make('div', 'welcome');
+  box.append(...content);
+  work = null;
+  $('messages').replaceChildren(box);
+}
+
+let opening = 0;  // Only the chat that was chosen last is shown
 function newChat() {
+  opening++;
   conversation = null;
-  $('messages').replaceChildren(make('p', 'welcome', 'Your computer is ready. Type, or hold the microphone and speak.'));
+  if (connected) {
+    const mark = make('img', 'mark');
+    mark.src = '/web/icon.png';
+    mark.alt = '';
+    welcome(mark, make('strong', '', 'What should your computer do?'), make('p', '', 'Type, or hold the microphone and speak.'));
+  } else {
+    welcome(make('i', 'spinner'), make('p', '', 'Connecting to your computer…'));
+  }
+  showChats();
   showDots();
 }
 
-async function refreshChats() {
-  const {conversations} = await getJson('GET', 'state');
-  $('chats').replaceChildren(new Option('New chat', ''), ...conversations.map(chat => new Option(chat.title, chat.id)));
-  $('chats').value = conversation ?? '';
+// The list of chats
+
+let chats = null;  // Not known yet
+function dayOf(time) {
+  const ago = Math.round((new Date().setHours(0, 0, 0, 0) - new Date(time).setHours(0, 0, 0, 0)) / 864e5);
+  return ago < 1 ? 'Today' : ago === 1 ? 'Yesterday' : ago <= 7 ? 'Last 7 days' : 'Older';
+}
+function showChats() {
+  const current = chats?.find(chat => chat.id === conversation);
+  $('title').textContent = !$('screen').hidden ? 'Your computer' : conversation === null ? 'New chat' : current?.title ?? 'Chat';
+  if (!chats) return;
+  const list = [];
+  let day = '';
+  for (const chat of chats) {
+    if (dayOf(chat.updated) !== day) {
+      day = dayOf(chat.updated);
+      list.push(make('h2', '', day));
+    }
+    const row = make('button', 'row');
+    row.append(make('span', '', chat.title));
+    if (chat.id === conversation) row.setAttribute('aria-current', 'true');
+    if (chat.id === running) row.append(make('i', 'spinner'));
+    row.onclick = attempt(async () => {
+      closeDrawer();
+      await openChat(chat.id);
+    });
+    list.push(row);
+  }
+  $('chats').replaceChildren(...(list.length ? list : [make('p', '', 'Your chats will be here.')]));
+}
+function closeDrawer() {
+  $('drawer').close();
+  showPart(false);
 }
 
-async function openChat(id) {
-  const items = await getJson('GET', 'conversations/' + id);
+async function refreshChats() {
+  chats = (await getJson('GET', 'state')).conversations;
+  showChats();
+}
+$('menu').onclick = async () => {
+  $('drawer').showModal();
+  try {
+    await refreshChats();
+  } catch (error) {
+    if (!chats) $('chats').replaceChildren(make('p', '', error.message));
+  }
+};
+
+// How long the AI thinks before each step
+function showSpeed(speed) {
+  $('speed-row').hidden = !speed.available;
+  $('speed').value = speed.effort;
+}
+const refreshSpeed = async () => showSpeed(await getJson('GET', 'speed'));
+$('speed').onchange = attempt(async () => {
+  try {
+    showSpeed(await getJson('PUT', 'speed', {effort: $('speed').value}));
+  } catch (error) {
+    refreshSpeed().catch(() => {});  // Back to what the computer uses
+    throw error;
+  }
+});
+$('close-drawer').onclick = () => $('drawer').close();
+$('drawer').onclick = event => {  // Beside the list
+  if (event.target === $('drawer') && event.clientX > $('drawer').getBoundingClientRect().right) $('drawer').close();
+};
+for (const button of document.querySelectorAll('.new-chat')) {
+  button.onclick = () => {
+    closeDrawer();
+    newChat();
+  };
+}
+
+// Quietly after a lost connection, and otherwise with grey lines until the chat is here
+async function openChat(id, quiet = false) {
+  const turn = ++opening;
   conversation = id;
+  if (!quiet) {
+    const lines = make('div', 'placeholder');
+    lines.setAttribute('role', 'status');
+    lines.setAttribute('aria-label', 'Loading the chat');
+    for (let count = 0; count < 6; count++) lines.append(make('i', 'skeleton'));
+    $('messages').replaceChildren(lines);
+    work = null;
+  }
+  showChats();
+  showDots();
+  let items;
+  try {
+    items = await getJson('GET', 'conversations/' + id);
+  } catch (error) {
+    if (turn === opening && !quiet) {
+      const again = make('button', 'button', 'Try again');
+      again.onclick = attempt(() => openChat(id));
+      welcome(make('p', '', 'This chat could not be opened.'), again);
+    }
+    throw error;
+  }
+  if (turn !== opening) return;
   $('messages').replaceChildren();
-  items.forEach(show);
+  replay(items, busy && (running === null || running === id));
   $('messages').scrollTop = $('messages').scrollHeight;
   showDots();
 }
@@ -139,9 +252,10 @@ function showApproval(event) {
   card.append(make('p', '', `${toolLabel(event.tool)}: ${event.description}`));
   if (Object.keys(event.arguments).length) card.append(make('pre', '', JSON.stringify(event.arguments, null, 2)));
   const actions = make('div', 'actions');
-  for (const [label, approved] of [['Don’t allow', false], ['Allow once', true]]) {
-    const button = make('button', approved ? 'primary' : '', label);
-    button.onclick = attempt(() => api('POST', 'approval', {id: event.id, approved}));
+  for (const [label, sign, approved] of [['Don’t allow', 'close', false], ['Allow once', 'check', true]]) {
+    const button = make('button', approved ? 'button primary' : 'button');
+    button.append(icon(sign), make('span', '', label));
+    button.onclick = withSpinner(button, () => api('POST', 'approval', {id: event.id, approved}));
     actions.append(button);
   }
   card.append(actions);
@@ -151,7 +265,7 @@ function showApproval(event) {
 // Moving dots while the computer is working on the open chat
 function showDots() {
   const show = busy && (running === null || running === conversation)
-    && !document.querySelector('.message.partial') && !$('approvals').childElementCount;
+    && !work && !document.querySelector('.message.partial') && !$('approvals').childElementCount;
   const box = $('messages');
   const nearEnd = box.scrollHeight - box.scrollTop - box.clientHeight < 150;
   $('dots').hidden = !show;
@@ -163,9 +277,13 @@ function updateStatus(text) {
   $('status').textContent = !connected ? 'Connecting…'
     : $('approvals').childElementCount ? 'Waiting for you'
     : recorder ? 'Listening…' : text || (busy ? 'Working…' : 'Connected');
+  $('status').classList.toggle('wait', !connected || busy);
+  $('show-chat').classList.toggle('alert', $('approvals').childElementCount > 0);
   $('stop').hidden = !busy;
+  if (!busy) $('stop').classList.remove('loading');
   $('send').hidden = busy;
   $('mic').disabled = (busy || !connected) && recorder === null;
+  $('mic').classList.toggle('loading', writing);
   $('mic').classList.toggle('listening', recorder !== null);
 }
 
@@ -176,14 +294,18 @@ const handlers = {
     busy = event.busy;
     $('approvals').replaceChildren();
     event.approvals.forEach(showApproval);
+    if (conversation === null) newChat();
+    else await openChat(conversation, true);
     await refreshChats();
-    if (conversation !== null) await openChat(conversation);
+    await refreshSpeed();
   },
   approval: showApproval,
   approval_done(event) { document.querySelector(`[data-approval="${event.id}"]`)?.remove(); },
   async user(event) {
     busy = true;
     running = event.conversation;
+    lastRequest = event.text;
+    startedAt = Date.now();
     mine = Boolean(event.from_phone);
     if (conversation === null) {
       conversation = event.conversation;
@@ -191,7 +313,13 @@ const handlers = {
     }
     await refreshChats();
   },
-  idle() { busy = false; running = null; },
+  idle() {
+    busy = false;
+    running = null;
+    finishWork('Ended');
+    showChats();
+  },
+  speed(event) { $('speed').value = event.effort; },
 };
 
 function receive(event) {
@@ -210,35 +338,46 @@ function receive(event) {
   updateStatus(event.type === 'thinking' ? 'Thinking…' : '');
 }
 
-$('chats').onchange = attempt(async () => {
-  if ($('chats').value) await openChat(Number($('chats').value));
-  else newChat();
+async function ask(text, note = '') {
+  if (busy) return;
+  stopSpeaking();
+  $('dots').hidden = false;
+  try {
+    await api('POST', 'chat', {text, conversation, note});
+  } catch (error) {
+    showDots();
+    throw error;
+  }
+}
+
+const sendMessage = withSpinner($('send'), async () => {
+  const text = $('input').value.trim();
+  if (!text || busy) return;
+  // What the speech service also heard goes along, unless the words were edited
+  const note = heard?.text === text ? heard.note : '';
+  await ask(text, note);
+  heard = null;
+  $('input').value = '';
+  $('input').oninput();
 });
 $('composer').onsubmit = event => {
   event.preventDefault();
-  attempt(async () => {
-    const text = $('input').value.trim();
-    if (!text || busy) return;
-    stopSpeaking();
-    // What the speech service also heard goes along, unless the words were edited
-    const note = heard?.text === text ? heard.note : '';
-    $('dots').hidden = false;
-    try {
-      await api('POST', 'chat', {text, conversation, note});
-    } catch (error) {
-      showDots();
-      throw error;
-    }
-    heard = null;
-    $('input').value = '';
-    $('input').style.height = '';
-  })();
+  sendMessage();
 };
 $('input').oninput = () => {
-  $('input').style.height = 'auto';
-  $('input').style.height = $('input').scrollHeight + 2 + 'px';
+  $('input').style.height = '';
+  $('input').style.height = $('input').scrollHeight + 'px';
+  $('send').disabled = !$('input').value.trim();
 };
-$('stop').onclick = attempt(() => api('POST', 'stop'));
+$('stop').onclick = attempt(async () => {
+  $('stop').classList.add('loading');  // Until the task has ended
+  try {
+    await api('POST', 'stop');
+  } catch (error) {
+    $('stop').classList.remove('loading');
+    throw error;
+  }
+});
 
 // Voice
 
@@ -255,7 +394,7 @@ async function speak(text) {
   player.src = URL.createObjectURL(sound);
   await player.play();
 }
-function showSpeakReplies() { $('speak-replies').setAttribute('aria-pressed', speakReplies); }
+function showSpeakReplies() { $('speak-replies').setAttribute('aria-checked', speakReplies); }
 $('speak-replies').onclick = () => {
   speakReplies = !speakReplies;
   localStorage.setItem('speak', speakReplies ? 'yes' : 'no');
@@ -269,6 +408,7 @@ let recorder = null;
 let holding = false;
 let starting = false;
 let heard = null;
+let writing = false;  // While the speech becomes text
 
 function wavFile(chunks) {
   const length = chunks.reduce((sum, chunk) => sum + chunk.length, 0);
@@ -328,6 +468,7 @@ async function finishRecording() {
     notice('Hold the button while you speak.');
     return;
   }
+  writing = true;
   updateStatus('Understanding your speech…');
   $('input').placeholder = 'Writing what you said…';
   try {
@@ -336,13 +477,14 @@ async function finishRecording() {
     heard = {text: $('input').value, note};
     $('input').oninput();
   } finally {
-    $('input').placeholder = 'Tell your computer what to do';
+    writing = false;
+    $('input').placeholder = 'Message your computer';
     updateStatus();
   }
 }
 
 async function press() {
-  if (holding || starting || recorder || busy) return;
+  if (holding || starting || recorder || writing || busy) return;
   holding = starting = true;
   try {
     await startRecording();
@@ -372,6 +514,11 @@ let monitor = 1;
 let known = '';
 let watching = false;
 
+function showLoader(text) {
+  $('loader').hidden = !text;
+  $('loader').lastElementChild.textContent = text;
+}
+
 async function watchScreen() {
   if (watching) return;
   watching = true;
@@ -386,12 +533,17 @@ async function watchScreen() {
           const old = $('picture').src;
           $('picture').src = URL.createObjectURL(await response.blob());
           if (old) URL.revokeObjectURL(old);
+        } else {
+          showLoader('');  // The picture is still right
         }
         failures = 0;
         await new Promise(resolve => setTimeout(resolve, 350));
       } catch (error) {
         // One lost picture is normal on a mobile network
-        if (++failures > 1) notice(error.message);
+        if (++failures > 1) {
+          notice(error.message);
+          showLoader('Trying again…');
+        }
         await new Promise(resolve => setTimeout(resolve, failures > 1 ? 3000 : 500));
       }
     }
@@ -403,13 +555,13 @@ async function watchScreen() {
 const send = body => api('POST', 'input', {monitor, ...body});
 const clamp = (value, low, high) => Math.max(low, Math.min(high, value));
 
-const DRAG_ZOOM = 2.5;  // How close the view gets while the pointer moves
+const DRAG_ZOOM = 2.5;  // How close the view gets while the pointer moves or scrolls
 const MAX_ZOOM = 8;
 const at = {x: 0.5, y: 0.5};  // Where on the computer's screen the pointer is
 const look = {x: 0.5, y: 0.5};  // Which part of the screen is in the middle of the view
 let zoom = 1;  // Chosen with two fingers
 let shown = 1;  // What is visible now, on its way to the chosen zoom or the drag zoom
-let dragging = false;
+let dragging = false;  // While the pointer moves or scrolls
 const goal = () => dragging ? Math.max(zoom, DRAG_ZOOM) : zoom;
 
 function pictureSize(scale) {
@@ -437,7 +589,11 @@ function layout() {
   $('picture').style.transform = `translate(${corner.x}px, ${corner.y}px)`;
   $('pointer').style.transform = `translate(${corner.x + at.x * size.x}px, ${corner.y + at.y * size.y}px)`;
 }
-$('picture').onload = layout;
+$('picture').onload = () => {
+  $('picture').hidden = false;
+  showLoader('');
+  layout();
+};
 new ResizeObserver(layout).observe($('view'));
 
 // Change the zoom while one point of the screen stays where it is in the view
@@ -555,7 +711,7 @@ function followFingers(area, {drag, pinch, scroll, tap, end}) {
     // A finger is never quite still, so a short way is still a tap
     if (!moved && Math.hypot(now.x - finger.from.x, now.y - finger.from.y) < 12) return;
     moved = true;
-    drag(now.x - finger.x, now.y - finger.y, now.time - finger.time);
+    drag(now.x - finger.x, now.y - finger.y, now.time - finger.time, finger.from.x);
     Object.assign(finger, now);
   };
   area.onpointerup = area.onpointercancel = event => {
@@ -589,14 +745,21 @@ function lookAround(dx, dy) {
 }
 
 // The touchpad moves the pointer. The view comes closer until the finger is lifted.
-// A tap on its left half is the left mouse button, and on its right half the right one.
-const NOTCH = 24;  // How far two fingers go for one notch of the wheel
+// A tap on its left side is the left mouse button, and on its right side the right one.
+// The strip at its right edge is the mouse wheel: pulling it down scrolls down.
+const NOTCH = 24;  // How far a finger goes for one notch of the wheel
+const onStrip = x => x >= $('strip').getBoundingClientRect().left;
 let rest = null;
+function comeCloser() {
+  clearTimeout(rest);
+  dragging = true;
+  animate();
+}
 let firstTap = null;
 followFingers($('touchpad'), {
-  drag(dx, dy, time) {
-    clearTimeout(rest);
-    dragging = true;
+  drag(dx, dy, time, from) {
+    comeCloser();
+    if (onStrip(from)) { scrollBy(-dy / NOTCH); return; }
     const size = pictureSize(goal());
     if (!size) return;
     // A slow finger is exact and a fast one crosses the screen
@@ -604,23 +767,26 @@ followFingers($('touchpad'), {
     at.x = clamp(at.x + dx * speed / size.x, 0, 1);
     at.y = clamp(at.y + dy * speed / size.y, 0, 1);
     layout();
-    animate();
     movePointer();
   },
   pinch(before, after) { pinchTo(at, before, after); },
-  scroll(way) { scrollBy(way / NOTCH); },
+  scroll(way) {
+    comeCloser();
+    scrollBy(way / NOTCH);
+  },
   end() {
     clearTimeout(rest);
     // A short wait, because a long way takes several strokes
     rest = setTimeout(() => { dragging = false; animate(); }, 500);
   },
   tap(event) {
+    if (onStrip(event.clientX)) return;
     const second = firstTap !== null;
     clearTimeout(firstTap);
     firstTap = null;
     navigator.vibrate?.(15);
-    const box = $('touchpad').getBoundingClientRect();
-    if (event.clientX > box.left + box.width / 2) {
+    const middle = ($('touchpad').getBoundingClientRect().left + $('strip').getBoundingClientRect().left) / 2;
+    if (event.clientX > middle) {
       attempt(() => useMouse({kind: 'right'}))();
       return;
     }
@@ -639,10 +805,12 @@ followFingers($('touchpad'), {
 followFingers($('view'), {
   drag: lookAround,
   pinch(before, after) {
+    if ($('picture').hidden) return;
     pinchTo(placeOnScreen(before.x, before.y), before, after);
     lookAround(after.x - before.x, after.y - before.y);
   },
   tap(event) {
+    if (isTyping()) { stopTyping(); return; }
     const {x, y} = placeOnScreen(event.clientX, event.clientY);
     if (!(x >= 0 && x <= 1 && y >= 0 && y <= 1)) return;
     Object.assign(at, {x, y});
@@ -654,26 +822,46 @@ followFingers($('view'), {
 $('mouse').onclick = attempt(async event => {
   const button = event.target.closest('button');
   if (!button) return;
-  const {keys, zoom: zoomKey, monitor: next} = button.dataset;
-  if (keys) await send({kind: 'keys', text: keys});
-  if (zoomKey !== undefined) {
-    zoom = zoom < 2 ? 2.5 : zoom < 4 ? 5 : 1;
-    animate();
+  const {keys, monitor: next} = button.dataset;
+  if (keys) {
+    navigator.vibrate?.(15);
+    await send({kind: 'keys', text: keys});
   }
   if (next !== undefined) {
+    showLoader('Loading the next screen…');
     const response = await api('GET', 'screen?monitor=' + monitor + '&known=' + known);
     monitor = monitor % Number(response.headers.get('X-Monitors')) + 1;
     known = '';
     at.x = at.y = 0.5;
   }
 });
+
+// The arrow puts the text where the computer is typing now
+const showArrow = () => { $('type').hidden = !$('type-text').value; };
+$('type-text').oninput = showArrow;
+$('type').onmousedown = event => event.preventDefault();  // The phone's keyboard stays open
+
+// The touchpad makes room for the keyboard. It comes back with the mouse button, with a tap
+// on the picture, and when the keyboard is closed, which leaves the cursor in the box.
+const isTyping = () => document.activeElement === $('type-text');
+const stopTyping = () => $('type-text').blur();
+$('to-mouse').onclick = stopTyping;
+let lowest = 0;
+$('type-text').onfocus = () => { lowest = innerHeight; };
+addEventListener('resize', () => {
+  lowest = Math.min(lowest, innerHeight);
+  if (isTyping() && innerHeight - lowest > 120) stopTyping();
+});
+const typeText = withSpinner($('type'), async () => {
+  const text = $('type-text').value;
+  if (!text) return;
+  await send({kind: 'text', text});
+  $('type-text').value = $('type-text').value.slice(text.length);  // More was typed meanwhile
+  showArrow();
+});
 $('typing').onsubmit = event => {
   event.preventDefault();
-  attempt(async () => {
-    if (!$('type-text').value) return;
-    await send({kind: 'text', text: $('type-text').value});
-    $('type-text').value = '';
-  })();
+  typeText();
 };
 
 function showPart(screen) {
@@ -681,6 +869,8 @@ function showPart(screen) {
   $('chat').hidden = screen;
   $('show-screen').setAttribute('aria-pressed', screen);
   $('show-chat').setAttribute('aria-pressed', !screen);
+  document.querySelector('header .new-chat').hidden = screen;
+  showChats();
   if (screen) watchScreen();
 }
 $('show-chat').onclick = () => showPart(false);

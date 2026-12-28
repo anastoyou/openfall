@@ -13,7 +13,7 @@ import psutil
 from pydantic import Field
 
 from openfall.core.permissions import Risk
-from openfall.core.registry import ToolError, tool
+from openfall.core.registry import About, ToolError, tool
 from openfall.desktop import desktop
 
 MAX_SLEEP = 20
@@ -117,7 +117,7 @@ def end_process(pid: int) -> str:
 
 
 @tool(risk=Risk.SENSITIVE, timeout=130)
-def run_command(command: str) -> dict[str, Any]:
+def run_command(command: str, about: About = "") -> dict[str, Any]:
     """Run a command in the system's shell, for tasks that no other tool covers.
 
     To wait, use wait_until: sleeping over 20 seconds here is refused.

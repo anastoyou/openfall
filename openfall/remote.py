@@ -24,7 +24,7 @@ from fastapi.responses import FileResponse, JSONResponse, Response
 from pydantic import BaseModel, Field
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 
-from .core.config import resource
+from .core.config import Effort, resource
 from .core.errors import AgentError
 from .core.registry import ToolError
 from .core.voice import synthesize, transcribe
@@ -71,6 +71,10 @@ class ChatBody(BaseModel):
 class ApprovalBody(BaseModel):
     id: str
     approved: bool
+
+
+class SpeedBody(BaseModel):
+    effort: Effort
 
 
 class SpeakBody(BaseModel):
@@ -349,6 +353,20 @@ def create_phone_app(phone: RemoteLink) -> FastAPI:
         if not text:
             raise AgentError("I did not hear any words.")
         return {"text": text, "note": note}
+
+    async def current_speed() -> dict[str, Any]:
+        # Only Claude Code has this choice.
+        available = (await service.engine()).get("provider") == "claude-code"
+        return {"effort": service.settings.effort, "available": available}
+
+    @app.get("/api/speed", dependencies=private)
+    async def speed():
+        return await current_speed()
+
+    @app.put("/api/speed", dependencies=private)
+    async def set_speed(body: SpeedBody):
+        await service.set_effort(body.effort)
+        return await current_speed()
 
     @app.post("/api/speak", dependencies=private)
     async def speak(body: SpeakBody):

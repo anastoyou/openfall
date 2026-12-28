@@ -2,6 +2,7 @@
 
 import asyncio
 import json
+import re
 import threading
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -11,11 +12,12 @@ import pytest
 from openfall.brain import engines
 from openfall.brain.agent import STOPPED, Agent
 from openfall.brain.context import prepare_history
-from openfall.core.config import Settings
+from openfall.core.config import Settings, resource
 from openfall.core.errors import AgentError
 from openfall.core.memory import MemoryStore
 from openfall.core.permissions import PermissionGate, Risk
 from openfall.core.registry import (
+    About,
     ToolError,
     ToolRegistry,
     ToolResult,
@@ -152,6 +154,30 @@ def test_failures_go_back_to_the_model(agent, service):
     assert run(agent)[1] == "gave up"
     assert "failed 3 times" in service.requests[3]["messages"][-1]["content"]
     assert "not_valid_json" in service.requests[4]["messages"][-1]["content"]
+
+
+def test_other_words_for_a_command_do_not_hide_that_it_keeps_failing(agent, service):
+    @tool()
+    def run_it(command: str, about: About = "") -> None:
+        """Always fail."""
+        raise ToolError("not found")
+
+    agent.registry.add(run_it)
+    for n in range(3):
+        arguments = json.dumps({"command": "x", "about": f"Try number {n}"})
+        service.answers.append([call("run_it", arguments, n)])
+    service.answers.append("gave up")
+    run(agent)
+    assert "failed 3 times" in service.requests[3]["messages"][-1]["content"]
+
+
+def test_every_tool_is_described_in_plain_words():
+    registry = ToolRegistry()
+    registry.load_package("openfall.tools")
+    script = resource("web", "common.js").read_text(encoding="utf-8")
+    table = script.split("const ACTIONS = {")[1].split("\n};")[0]
+    assert sorted(re.findall(r"^  (\w+): ", table, re.MULTILINE)) == registry.names
+    registry.close()
 
 
 def test_declined_action_does_not_run(agent, service):

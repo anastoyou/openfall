@@ -143,6 +143,7 @@ def _command(engine: Engine, task: Task, session: str, new_session: str) -> list
         "--allowedTools", f"mcp__{SERVER},{TOOL_SEARCH}", "--permission-mode", "dontAsk",
         "--setting-sources", "", "--disable-slash-commands",
         "--max-turns", str(task.settings.max_steps),
+        "--effort", task.settings.effort,
     ]
     if engine.model:
         command += ["--model", engine.model]

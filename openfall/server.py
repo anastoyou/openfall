@@ -36,6 +36,7 @@ from .brain import claude_code, engines
 from .brain.agent import Agent
 from .core.config import (
     LANGUAGES,
+    Effort,
     Settings,
     data_dir,
     delete_api_key,
@@ -453,8 +454,19 @@ class Service:
         self.agent.settings = settings
         self.start_work(self._tell_window(self.window.pin, settings.keep_on_top))
         engines.forget()
+        self.start_work(self._show_speed())
         if self.remote.available:
             self.start_work(self.apply_phone_access())
+
+    async def set_effort(self, effort: Effort) -> None:
+        """The only setting that a phone can change."""
+        settings = self.settings.model_copy(update={"effort": effort})
+        settings.save()
+        self.settings = self.agent.settings = settings
+        await self._show_speed()
+
+    async def _show_speed(self) -> None:
+        await self.broadcast({"type": "speed", "effort": self.settings.effort})
 
     def quit(self) -> None:
         self.stop()

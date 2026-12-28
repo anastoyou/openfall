@@ -107,7 +107,8 @@ class Task:
             return ToolResult(False, STOPPED + " The action may have partly happened.")
         if result.ok:
             return result
-        key = name + json.dumps(arguments, sort_keys=True, default=str)
+        same = {key: value for key, value in arguments.items() if key != "about"}
+        key = name + json.dumps(same, sort_keys=True, default=str)
         self._failures[key] += 1
         if self._failures[key] < 3:
             return result

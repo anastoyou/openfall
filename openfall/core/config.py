@@ -94,6 +94,9 @@ def no_window() -> dict[str, int]:
     return {"creationflags": subprocess.CREATE_NO_WINDOW} if WINDOWS else {}
 
 
+Effort = Literal["low", "medium", "high"]
+
+
 class Settings(BaseModel):
     model_config = ConfigDict(extra="ignore", validate_assignment=True)
 
@@ -106,6 +109,8 @@ class Settings(BaseModel):
     permission_mode: Literal["allow_all", "ask_sensitive", "ask_changes"] = (
         "ask_sensitive"
     )
+    # How long Claude Code thinks before each step. Less is faster and uses fewer tokens.
+    effort: Effort = "low"
     max_steps: int = Field(default=60, ge=1, le=1000)
     language: str = "auto"
     speak_replies: bool = True

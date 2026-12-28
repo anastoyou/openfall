@@ -25,6 +25,13 @@
       <button id="pin" class="quiet" aria-label="Keep on top" aria-pressed="false" hidden>
         <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 4h6l-1 6 3 3v2H7v-2l3-3-1-6Zm3 11v6"/></svg>
       </button>
+      <label id="speed-row" title="How long the AI thinks before each step. Fast also uses the fewest tokens." hidden>
+        <select id="speed" aria-label="Speed">
+          <option value="low">Speed: Fast</option>
+          <option value="medium">Speed: Balanced</option>
+          <option value="high">Speed: Careful</option>
+        </select>
+      </label>
       <label class="switch" title="Keep talking in a small window above other apps">
         <input type="checkbox" id="hands-free"> Hands-free
       </label>

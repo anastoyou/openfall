@@ -81,6 +81,21 @@ def test_it_is_found_and_answers_without_any_setup(server, log):
     assert server.service.store.session(number) == (sent["session"], 2)
 
 
+def test_the_chosen_speed_is_used(server, log):
+    settings = server.service.settings.model_dump()
+    with events(server) as socket:
+        chat(server, "the usual speed")
+        wait_for(socket, "idle")
+        body = {**settings, "effort": "high"}
+        assert request(server, "PUT", "/api/settings", body)[0] == 200
+        chat(server, "more careful")
+        wait_for(socket, "idle")
+    used = [sent["arguments"] for sent in read(log)]
+    assert [item[item.index("--effort") + 1] for item in used] == ["low", "high"]
+    body = {**settings, "effort": "enormous"}
+    assert request(server, "PUT", "/api/settings", body)[0] == 422
+
+
 @pytest.mark.parametrize("approved", [True, False])
 def test_risky_tools_ask_first(server, approved):
     with events(server) as socket:

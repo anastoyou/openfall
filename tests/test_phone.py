@@ -15,6 +15,7 @@ from websockets.sync.client import connect
 
 from openfall import remote as phone_module
 from openfall import tunnel
+from openfall.core.config import Settings
 from tests.test_server import request, server, wait_for  # noqa: F401
 
 
@@ -124,6 +125,22 @@ def test_chat_and_approval_from_the_phone(phone):
     chat = json.loads(data)["conversation"]
     items = json.loads(phone.ask("GET", f"/api/conversations/{chat}")[1])
     assert [item["type"] for item in items] == ["user", "tool", "reply"]
+
+
+def test_the_phone_changes_the_speed_and_nothing_else(phone, server):  # noqa: F811
+    assert phone.ask("PUT", "/api/speed", {"effort": "high"})[0] == 401
+    pair(phone)
+    before = server.service.settings.model_dump()
+    with phone.events() as socket:
+        body = {"effort": "high", "permission_mode": "allow_all"}
+        status, data = phone.ask("PUT", "/api/speed", body)
+        assert (status, json.loads(data)["effort"]) == (200, "high")
+        assert wait_for(socket, "speed")["effort"] == "high"
+    assert server.service.settings.model_dump() == {**before, "effort": "high"}
+    assert server.service.agent.settings.effort == Settings.load().effort == "high"
+    assert phone.ask("PUT", "/api/speed", {"effort": "enormous"})[0] == 422
+    # The stand-in service has no such choice, so the phone does not offer it.
+    assert json.loads(phone.ask("GET", "/api/speed")[1])["available"] is False
 
 
 def test_voice_from_the_phone(phone, monkeypatch):

@@ -53,27 +53,8 @@ function append(element) {
   if (nearEnd) box.scrollTop = box.scrollHeight;
 }
 
-function addStep(item) {
-  const step = make('details', 'step running');
-  step.dataset.call = item.id;
-  step.append(make('summary', '', toolLabel(item.tool)));
-  if (Object.keys(item.arguments).length)
-    step.append(make('pre', '', JSON.stringify(item.arguments, null, 2)));
-  append(step);
-  return step;
-}
-
-function finishStep(step, item) {
-  step.className = 'step ' + (item.ok ? 'done' : 'failed');
-  step.firstChild.textContent = toolLabel(item.tool) + (item.ok ? ' ✓' : ' – did not work');
-  step.append(make('pre', '', item.summary));
-}
-
 function show(item) {
-  if (item.type === 'tool') {
-    finishStep(addStep(item), item);
-    return;
-  }
+  if (trackWork(item)) return;
   const message = make('div', 'message ' + item.type);
   if (item.type === 'user') message.append(make('span', '', item.text));
   else addFormatted(message, item.text);
@@ -83,12 +64,15 @@ function show(item) {
     message.append(read);
   }
   append(message);
+  offerNext(item);
 }
 
 async function findEngine() {
   engine = null;
+  showSpeed();
   if (conversation === null) showWelcome();
   engine = await getJson('GET', 'engine');
+  showSpeed();
   if (conversation === null) showWelcome();
 }
 
@@ -111,6 +95,7 @@ function setupCard() {
 }
 
 function showWelcome() {
+  work = null;
   const box = make('div', 'welcome');
   box.append(make('h1', '', 'What should your computer do?'));
   if (!engine) {
@@ -123,7 +108,7 @@ function showWelcome() {
     const examples = make('div', 'examples');
     for (const text of EXAMPLES) {
       const button = make('button', '', text);
-      button.onclick = () => { $('input').value = text; resizeInput(); $('input').focus(); };
+      button.onclick = attempt(() => ask(text));
       examples.append(button);
     }
     box.append(examples);
@@ -172,7 +157,7 @@ async function openChat(id) {
   conversation = id;
   stopSpeaking();
   $('messages').replaceChildren();
-  items.forEach(show);
+  replay(items, busy);
   $('messages').scrollTop = $('messages').scrollHeight;
   renderChats();
   document.body.classList.remove('show-chats');
@@ -304,6 +289,20 @@ function showPin() {
 $('pin').onclick = attempt(async () => {
   state = await getJson('PUT', 'settings', {...state.settings, keep_on_top: !state.settings.keep_on_top});
   showPin();
+});
+
+// Speed. Only Claude Code has this choice.
+
+function showSpeed() {
+  $('speed-row').hidden = engine?.provider !== 'claude-code';
+  $('speed').value = state.settings.effort;
+}
+$('speed').onchange = attempt(async event => {
+  try {
+    state = await getJson('PUT', 'settings', {...state.settings, effort: event.target.value});
+  } finally {
+    showSpeed();  // Shows the old choice again if saving failed
+  }
 });
 
 // Flyout: a small window above every other app
@@ -447,6 +446,8 @@ const handlers = {
   },
   user(event) {
     busy = true;
+    lastRequest = event.text;
+    startedAt = Date.now();
     stopSpeaking();
     if (conversation === null) {
       conversation = event.conversation;
@@ -454,7 +455,15 @@ const handlers = {
     }
     refresh().catch(error => notice(error.message));
   },
-  idle() { busy = false; },
+  idle() {
+    busy = false;
+    finishWork('Ended');
+  },
+  speed(event) {  // It may have been changed on a phone
+    if (!state) return;
+    state.settings.effort = event.effort;
+    showSpeed();
+  },
 };
 
 // The answer while it is still being written.
@@ -673,12 +682,16 @@ function resizeInput() {
   input.style.height = input.scrollHeight + 2 + 'px';
 }
 
+async function ask(text) {
+  if (!text || busy) return false;
+  await api('POST', 'chat', {text, conversation});
+  return true;
+}
+
 $('composer').onsubmit = event => {
   event.preventDefault();
   attempt(async () => {
-    const text = $('input').value.trim();
-    if (!text || busy) return;
-    await api('POST', 'chat', {text, conversation});
+    if (!await ask($('input').value.trim())) return;
     $('input').value = '';
     resizeInput();
   })();

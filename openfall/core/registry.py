@@ -20,9 +20,9 @@ from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from pathlib import Path
 from types import ModuleType
-from typing import Any, get_type_hints
+from typing import Annotated, Any, get_type_hints
 
-from pydantic import BaseModel, ConfigDict, ValidationError, create_model
+from pydantic import BaseModel, ConfigDict, Field, ValidationError, create_model
 
 from .permissions import ApprovalRequest, PermissionGate, Risk
 
@@ -121,6 +121,14 @@ def tool(*, risk: RiskRule = Risk.SAFE, timeout: float = 60) -> Callable:
         return function
 
     return decorate
+
+
+# Shown to the user in place of a command. It changes nothing about what is run.
+About = Annotated[
+    str,
+    Field(description="What this does, in 2 to 6 plain words in the user's language, such "
+          "as: Checking free disk space"),
+]
 
 
 def _prepare_thread() -> None:

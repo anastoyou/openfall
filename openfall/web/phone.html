@@ -11,68 +11,103 @@
   <script src="/web/phone.js" defer></script>
 </head>
 <body>
+  <svg hidden>
+    <symbol id="i-menu" viewBox="0 0 24 24"><path d="M4 7h16M4 12h16M4 17h10"/></symbol>
+    <symbol id="i-new" viewBox="0 0 24 24"><path d="M12 5H7a3 3 0 0 0-3 3v9a3 3 0 0 0 3 3h9a3 3 0 0 0 3-3v-5M10 14l.6-3L18 3.6l2.4 2.4-7.4 7.4Z"/></symbol>
+    <symbol id="i-chat" viewBox="0 0 24 24"><path d="M6 5h12a3 3 0 0 1 3 3v6a3 3 0 0 1-3 3h-6l-5 4v-4H6a3 3 0 0 1-3-3V8a3 3 0 0 1 3-3Z"/></symbol>
+    <symbol id="i-screen" viewBox="0 0 24 24"><path d="M5 4h14a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2Zm7 13v3m-4 0h8"/></symbol>
+    <symbol id="i-close" viewBox="0 0 24 24"><path d="m6 6 12 12M18 6 6 18"/></symbol>
+    <symbol id="i-check" viewBox="0 0 24 24"><path d="m5 12.5 4.5 4.5L19 7.5"/></symbol>
+    <symbol id="i-sound" viewBox="0 0 24 24"><path d="M4 10v4h4l5 4V6L8 10Zm12.500-.5a4 4 0 0 1 0 5M19 7a8 8 0 0 1 0 10"/></symbol>
+    <symbol id="i-speed" viewBox="0 0 24 24"><path d="M5.600 18a9 9 0 1 1 12.800 0M12 13l4-4.500"/></symbol>
+    <symbol id="i-mic" viewBox="0 0 24 24"><path d="M12 15a3 3 0 0 0 3-3V6a3 3 0 0 0-6 0v6a3 3 0 0 0 3 3Zm6-3a6 6 0 0 1-12 0M12 18v3"/></symbol>
+    <symbol id="i-send" viewBox="0 0 24 24"><path d="M12 19V5m-6 6 6-6 6 6"/></symbol>
+    <symbol id="i-stop" viewBox="0 0 24 24"><path d="M8 7h8a1 1 0 0 1 1 1v8a1 1 0 0 1-1 1H8a1 1 0 0 1-1-1V8a1 1 0 0 1 1-1Z" fill="currentColor"/></symbol>
+    <symbol id="i-up" viewBox="0 0 24 24"><path d="m6 15 6-6 6 6"/></symbol>
+    <symbol id="i-down" viewBox="0 0 24 24"><path d="m6 9 6 6 6-6"/></symbol>
+    <symbol id="i-mouse" viewBox="0 0 24 24"><path d="M12 3a6 6 0 0 0-6 6v6a6 6 0 0 0 12 0V9a6 6 0 0 0-6-6Zm0 4v3"/></symbol>
+    <symbol id="i-left" viewBox="0 0 24 24"><path d="M12 3a6 6 0 0 0-6 6v2h6Z" fill="currentColor"/><path d="M12 3a6 6 0 0 0-6 6v6a6 6 0 0 0 12 0V9a6 6 0 0 0-6-6Zm0 0v8m-6 0h12"/></symbol>
+    <symbol id="i-right" viewBox="0 0 24 24"><path d="M12 3a6 6 0 0 1 6 6v2h-6Z" fill="currentColor"/><path d="M12 3a6 6 0 0 0-6 6v6a6 6 0 0 0 12 0V9a6 6 0 0 0-6-6Zm0 0v8m-6 0h12"/></symbol>
+    <symbol id="i-start" viewBox="0 0 24 24"><path d="M4.500 4.500h6v6h-6Zm9 0h6v6h-6Zm-9 9h6v6h-6Zm9 0h6v6h-6Z" fill="currentColor"/></symbol>
+    <symbol id="i-switch" viewBox="0 0 24 24"><path d="M4 8.500h15l-4-4M20 15.500H5l4 4"/></symbol>
+    <symbol id="i-windows" viewBox="0 0 24 24"><path d="M5 9h9a2 2 0 0 1 2 2v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-7a2 2 0 0 1 2-2ZM8 5h11a2 2 0 0 1 2 2v9"/></symbol>
+    <symbol id="i-next" viewBox="0 0 24 24"><path d="M5 5h14a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V7a2 2 0 0 1 2-2Zm3 7h8m-3-3 3 3-3 3"/></symbol>
+  </svg>
+
   <header>
-    <img class="mark" src="/web/icon.png" alt="">
-    <span id="status" role="status">Connecting…</span>
-    <nav>
-      <button id="show-chat" aria-pressed="true">Chat</button>
-      <button id="show-screen" aria-pressed="false">Screen</button>
+    <button id="menu" class="icon" aria-label="Chats"><svg><use href="#i-menu"/></svg></button>
+    <div id="heading">
+      <strong id="title">New chat</strong>
+      <span id="status" role="status">Connecting…</span>
+    </div>
+    <button class="icon new-chat" aria-label="New chat"><svg><use href="#i-new"/></svg></button>
+    <nav aria-label="What to show">
+      <button id="show-chat" aria-label="Chat" aria-pressed="true"><svg><use href="#i-chat"/></svg></button>
+      <button id="show-screen" aria-label="Screen of the computer" aria-pressed="false"><svg><use href="#i-screen"/></svg></button>
     </nav>
   </header>
 
   <div id="notice" role="alert" hidden></div>
 
-  <main id="chat">
-    <div class="bar">
-      <select id="chats" aria-label="Chat"></select>
-      <button id="speak-replies" aria-pressed="false">Read aloud</button>
+  <dialog id="drawer" aria-label="Chats">
+    <div class="top">
+      <img class="mark" src="/web/icon.png" alt="">
+      <strong>OpenFall</strong>
+      <button id="close-drawer" class="icon" aria-label="Close"><svg><use href="#i-close"/></svg></button>
     </div>
+    <button class="row new-chat"><svg><use href="#i-new"/></svg><span>New chat</span></button>
+    <div id="chats"><i class="skeleton"></i><i class="skeleton"></i><i class="skeleton"></i><i class="skeleton"></i></div>
+    <label id="speed-row" class="row" hidden>
+      <svg><use href="#i-speed"/></svg><span>Speed</span>
+      <select id="speed">
+        <option value="low">Fast</option>
+        <option value="medium">Balanced</option>
+        <option value="high">Careful</option>
+      </select>
+    </label>
+    <button id="speak-replies" class="row" role="switch" aria-checked="false">
+      <svg><use href="#i-sound"/></svg><span>Read replies aloud</span><i class="switch"></i>
+    </button>
+  </dialog>
+
+  <main id="chat">
     <section id="messages" aria-live="polite"></section>
     <div id="dots" role="status" aria-label="Working" hidden><i></i><i></i><i></i></div>
     <div id="approvals"></div>
-    <form id="composer">
-      <button type="button" id="mic" class="round" aria-label="Hold to speak" title="Hold to speak">
-        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 15a3 3 0 0 0 3-3V6a3 3 0 0 0-6 0v6a3 3 0 0 0 3 3Zm6-3a6 6 0 0 1-12 0M12 18v3"/></svg>
-      </button>
-      <textarea id="input" rows="1" aria-label="Message" placeholder="Tell your computer what to do"></textarea>
-      <button id="send" class="round primary" aria-label="Send">
-        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 19V5m-6 6 6-6 6 6"/></svg>
-      </button>
-      <button type="button" id="stop" class="danger" hidden>Stop</button>
+    <form id="composer" class="field">
+      <textarea id="input" rows="1" aria-label="Message" placeholder="Message your computer"></textarea>
+      <button type="button" id="mic" class="round" aria-label="Hold to speak"><svg><use href="#i-mic"/></svg></button>
+      <button id="send" class="round primary" aria-label="Send" disabled><svg><use href="#i-send"/></svg></button>
+      <button type="button" id="stop" class="round danger" aria-label="Stop" hidden><svg><use href="#i-stop"/></svg></button>
     </form>
   </main>
 
   <main id="screen" hidden>
     <div id="view">
-      <img id="picture" alt="The screen of the computer" draggable="false">
+      <img id="picture" alt="The screen of the computer" draggable="false" hidden>
       <svg id="pointer" viewBox="0 0 16 24" aria-hidden="true"><path d="M1 1v18l5-4 3 8 4-2-3-7h6z"/></svg>
+      <div id="loader" role="status"><i class="spinner"></i><span>Loading the screen…</span></div>
     </div>
     <div id="mouse">
       <div id="pads">
-        <div id="touchpad" role="group" aria-label="Touchpad">
-          <p>Drag to move the mouse</p>
-          <p>Two fingers up or down to scroll. Pinch to zoom.</p>
-          <div id="halves"><span>Left click</span><span>Right click</span></div>
+        <div id="touchpad" role="group" aria-label="Touchpad. Drag to move the mouse. Tap the left side to click and the right side to right-click. Pinch to zoom. Drag on the right edge to scroll.">
+          <div><svg><use href="#i-left"/></svg></div>
+          <div><svg><use href="#i-right"/></svg></div>
+          <div id="strip"><svg><use href="#i-up"/></svg><svg><use href="#i-mouse"/></svg><svg><use href="#i-down"/></svg></div>
         </div>
         <div id="side">
-          <button data-keys="enter">Enter</button>
-          <button data-keys="escape">Esc</button>
-          <button data-keys="tab">Tab</button>
-          <button data-keys="win">Start</button>
+          <button data-keys="win" aria-label="Start menu"><svg><use href="#i-start"/></svg></button>
+          <button data-keys="alt+tab" aria-label="Switch app"><svg><use href="#i-switch"/></svg></button>
+          <button data-keys="win+tab" aria-label="All open windows"><svg><use href="#i-windows"/></svg></button>
+          <button data-keys="escape" aria-label="Escape">Esc</button>
+          <button data-monitor aria-label="Next screen" hidden><svg><use href="#i-next"/></svg></button>
         </div>
       </div>
-    <div class="bar keys">
-      <button data-zoom>Zoom</button>
-      <button data-monitor hidden>Next screen</button>
-      <button data-keys="backspace">⌫</button>
-      <button data-keys="alt+tab">Switch app</button>
-      <button data-keys="ctrl+c">Copy</button>
-      <button data-keys="ctrl+v">Paste</button>
-    </div>
-    <form id="typing">
-      <input id="type-text" autocomplete="off" aria-label="Text to type on the computer" placeholder="Type on the computer">
-      <button class="primary">Type</button>
-    </form>
+      <form id="typing" class="field">
+        <button type="button" id="to-mouse" class="round" aria-label="Back to the mouse"><svg><use href="#i-mouse"/></svg></button>
+        <input id="type-text" autocomplete="off" aria-label="Text to type on the computer" placeholder="Type on the computer">
+        <button id="type" class="round primary" aria-label="Type it on the computer" hidden><svg><use href="#i-send"/></svg></button>
+      </form>
     </div>
   </main>
 

@@ -11,7 +11,7 @@ from pydantic import Field
 
 from openfall.core import skills
 from openfall.core.permissions import Risk
-from openfall.core.registry import ToolError, tool
+from openfall.core.registry import About, ToolError, tool
 from openfall.core.schedule import Repeat, ScheduleStore
 from openfall.desktop import desktop
 
@@ -33,6 +33,7 @@ async def wait_until(
     until: Literal["true", "changed"] = "true",
     every_seconds: Annotated[int, Field(ge=5, le=3600)] = 30,
     max_minutes: Annotated[float, Field(gt=0, le=MAX_WAIT_MINUTES)] = 60,
+    about: About = "",
 ) -> dict[str, Any]:
     """Wait for something, such as a download, without using the AI meanwhile.
 
