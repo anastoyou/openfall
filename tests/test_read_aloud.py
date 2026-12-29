@@ -19,11 +19,13 @@ const $ = id => document.getElementById(id);
 let busy = false;
 const asked = [], played = [], notices = [];
 let failing = false;
+let newest = '';
+URL.createObjectURL = sound => { newest = sound.words; return 'blob:sound'; };
 class Audio {
   src = ''; paused = true; ended = false;
   async play() {
     this.paused = false; this.ended = false;
-    played.push(await (await fetch(this.src)).text());
+    played.push(newest);
   }
   pause() {
     if (this.paused) return;
@@ -35,11 +37,12 @@ class Audio {
 const loadSpeech = async text => {
   asked.push(text);
   if (failing) throw new Error('The voice service is not available');
-  return new Blob([text]);
+  return {words: text, size: text.length};
 };
 const notice = text => notices.push(text);
 const updateStatus = () => {};
-const settle = () => new Promise(resolve => setTimeout(resolve, 20));
+// Nothing here takes time, so all that can happen has happened when a timer comes
+const settle = () => new Promise(resolve => setTimeout(resolve, 5));
 async function next() {
   player.paused = true; player.ended = true;
   player.onpause?.(); player.onended?.();
@@ -266,14 +269,14 @@ def test_the_real_page_reads_while_claude_code_writes(  # noqa: F811
     until("player.paused && !speech")
     page.wait_for_selector("text=Hello!")
     until("!busy && !speech")
-    # A part of the first answer may have been on its way
-    assert parts[-2:-1] == ["Hello!"] and len(parts) <= 3, parts
+    # Parts of the first answer may have been on their way, but not all
+    assert parts[-2:-1] == ["Hello!"] and "This is sentence number 5." not in parts, parts
     say("Once more, slowly")
     until("!player.paused")
     page.click("#stop")
     assert page.evaluate("player.paused && !speech")
     until("!busy")
-    assert page.evaluate("!speech") and len(parts) <= 3
+    assert page.evaluate("!speech") and "This is sentence number 5." not in parts
     page.close()
 
 

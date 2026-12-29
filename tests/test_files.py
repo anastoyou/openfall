@@ -50,7 +50,8 @@ def test_names_are_made_safe(given, wanted):
 
 def test_an_attached_file_reaches_the_ai_and_goes_with_its_chat(server):  # noqa: F811
     port, token = server.port, server.service.token
-    assert upload(port, "wrong", "a.txt", b"x")[0] == 401
+    # Without content, because Windows drops the connection if that comes after the refusal
+    assert upload(port, "wrong", "a.txt", b"")[0] == 401
     status, file = upload(port, token, "my notes.txt", b"hello")
     assert status == 200 and (file["name"], file["size"]) == ("my notes.txt", 5)
     with events(server) as socket:
