@@ -30,6 +30,10 @@ Source: "..\dist\OpenFall\*"; DestDir: "{app}"; Flags: recursesubdirs ignorevers
 Name: "{autoprograms}\OpenFall"; Filename: "{app}\OpenFall.exe"
 Name: "{autodesktop}\OpenFall"; Filename: "{app}\OpenFall.exe"; Tasks: desktop
 
+[Registry]
+; OpenFall writes this when the user turns on "Start OpenFall when the computer starts"
+Root: HKCU; Subkey: "Software\Microsoft\Windows\CurrentVersion\Run"; ValueType: none; ValueName: "OpenFall"; Flags: uninsdeletevalue
+
 [Tasks]
 Name: desktop; Description: "Put an icon on the desktop"
 

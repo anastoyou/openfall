@@ -15,7 +15,8 @@ import win32api
 import win32con
 import win32gui
 
-from ..core.config import resource
+from ..core.config import Settings, resource
+from ..core.words import translate
 from .base import NoWindow
 
 log = logging.getLogger(__name__)
@@ -45,18 +46,22 @@ class WindowsWindow(NoWindow):
         self._working = False
         self._made_room = False  # For the assistant, until its task ends
         self._normal: dict[str, Any] = {}
+        self._was_hidden = False  # Before the flyout, so it hides again after it
         self._position: tuple[int, int] | None = None
         self.send: Callable[[dict[str, Any]], None] = lambda event: None
         self._tray: Any = None
         self._quitting = False
         self._explained = False
 
-    def run(self, new_url: Callable[[], str], debug: bool) -> None:
-        """Show the window and wait until the user quits."""
+    def run(
+        self, new_url: Callable[[], str], debug: bool, hidden: bool = False
+    ) -> None:
+        """Show the window, or only its icon, and wait until the user quits."""
         import webview
 
         self.window = window = webview.create_window(
-            "OpenFall", new_url(), width=1080, height=760, min_size=(420, 520)
+            "OpenFall", new_url(), width=1080, height=760, min_size=(420, 520),
+            hidden=hidden,
         )
         window.events.closing += self._closing
         # Adding the icon waits for the window's own thread, which runs this event.
@@ -76,10 +81,11 @@ class WindowsWindow(NoWindow):
         from System.Windows.Forms import ContextMenuStrip, MouseButtons, NotifyIcon
 
         menu = ContextMenuStrip()
+        settings = Settings.load()  # The menu changes its language with the next start
         for label, action in (
-            ("Open OpenFall", self._show),
-            ("Connect phone", self._show_phone),
-            ("Quit", self._quit),
+            (translate("Open OpenFall", settings), self._show),
+            (translate("Connect phone", settings), self._show_phone),
+            (translate("Quit", settings), self._quit),
         ):
             item = menu.Items.Add(label)
             item.Click += lambda sender, args, action=action: action()
@@ -104,15 +110,18 @@ class WindowsWindow(NoWindow):
         self.send({"type": "hidden"})
         if not self._explained:
             self._explained = True
+            settings = Settings.load()
+            text = "Open it, or quit it, from this icon near the clock."
             self._tray.ShowBalloonTip(
-                5000, "OpenFall is still running",
-                "Open it, or quit it, from this icon near the clock.", ToolTipIcon.Info,
+                5000, translate("OpenFall is still running", settings),
+                translate(text, settings), ToolTipIcon.Info,
             )
         return False
 
     def _show(self) -> None:
         from System.Windows.Forms import FormWindowState
 
+        self._was_hidden = False
         form = self.window.native
         form.Show()
         if form.WindowState == FormWindowState.Minimized:
@@ -211,15 +220,28 @@ class WindowsWindow(NoWindow):
     def set_flyout(self, on: bool) -> None:
         if on == self.flyout:
             return
-        self._run(self._shrink if on else self._expand)
+        self._run(lambda: self._keep_focus(self._shrink if on else self._expand))
         self.flyout = on
         self._update()
+
+    def _keep_focus(self, change: Callable[[], None]) -> None:
+        """Windows would activate the window, while the user may type in another one."""
+        style = win32gui.GetWindowLong(self._handle, win32con.GWL_EXSTYLE)
+        kept = style | win32con.WS_EX_NOACTIVATE
+        win32gui.SetWindowLong(self._handle, win32con.GWL_EXSTYLE, kept)
+        try:
+            change()
+        finally:
+            style = win32gui.GetWindowLong(self._handle, win32con.GWL_EXSTYLE)
+            normal = style & ~win32con.WS_EX_NOACTIVATE
+            win32gui.SetWindowLong(self._handle, win32con.GWL_EXSTYLE, normal)
 
     def _shrink(self) -> None:
         from System.Drawing import Size
         from System.Windows.Forms import FormBorderStyle, FormWindowState
 
         form = self.window.native
+        self._was_hidden = self._was_hidden or not form.Visible
         is_normal = form.WindowState == FormWindowState.Normal
         self._normal = {
             "MinimumSize": form.MinimumSize,
@@ -235,9 +257,14 @@ class WindowsWindow(NoWindow):
             self._position = area[2] - 1, area[3] - 1
         self._place(*self._position)
         self._round_corners(ROUND)
+        if not form.Visible:
+            win32gui.ShowWindow(self._handle, win32con.SW_SHOWNOACTIVATE)
 
     def _expand(self) -> None:
         self._position = win32gui.GetWindowRect(self._handle)[:2]
+        if self._was_hidden and not self._attention:  # A question has to be seen
+            self._was_hidden = False
+            self.window.native.Hide()
         self._round_corners(DEFAULT)
         for name in ("FormBorderStyle", "MinimumSize", "Bounds", "WindowState"):
             setattr(self.window.native, name, self._normal[name])

@@ -2,6 +2,7 @@
 
 import json
 import os
+import sys
 import threading
 import time
 import urllib.error
@@ -12,7 +13,9 @@ import pytest
 from websockets.exceptions import InvalidStatus
 from websockets.sync.client import connect
 
+from openfall import autostart
 from openfall.core.config import Settings
+from openfall.core.errors import AgentError
 from openfall.core.permissions import Risk
 from openfall.core.registry import ToolError
 from openfall.desktop import Box, Window, desktop
@@ -88,7 +91,6 @@ def test_chat_with_approval(server, approved):
         assert status == 200
         question = wait_for(socket, "approval")
         assert question["tool"] == "run_command"
-        assert request(server, "POST", "/api/chat", body)[0] == 409
         answer = {"id": question["id"], "approved": approved}
         request(server, "POST", "/api/approval", answer)
         assert wait_for(socket, "tool_end")["ok"] is approved
@@ -125,6 +127,40 @@ def test_the_window_is_told_about_the_pin_and_tasks(server, monkeypatch):
 def test_an_update_that_cannot_be_installed_is_explained(server):
     status, answer = request(server, "POST", "/api/update")
     assert status == 409 and b"no new version" in answer
+
+
+def test_an_update_shows_the_window_again(server, monkeypatch):
+    given = []
+
+    async def install(options, leave):
+        given.append(options)
+
+    monkeypatch.setattr(server.service.updater, "require_update", lambda: None)
+    monkeypatch.setattr(server.service.updater, "install", install)
+    monkeypatch.setattr(sys, "argv", ["openfall", "--hidden", "--browser"])
+    assert request(server, "POST", "/api/update")[0] == 200
+    while not given:
+        time.sleep(0.01)
+    assert given == [["--browser"]]
+
+
+def test_starting_with_the_computer(server, monkeypatch):
+    system = {"on": False}
+
+    def turn(on):
+        if on is system["on"]:
+            raise AgentError("The system did not allow this change")
+        system["on"] = on
+
+    monkeypatch.setattr(autostart, "is_on", lambda: system["on"])
+    monkeypatch.setattr(autostart, "turn", turn)
+    bad = {"X-OpenFall-Token": "wrong"}
+    assert request(server, "PUT", "/api/autostart", {"on": True}, bad)[0] == 401
+    assert not system["on"]
+    status, state = request(server, "PUT", "/api/autostart", {"on": True})
+    assert status == 200 and json.loads(state)["autostart"] is True
+    status, answer = request(server, "PUT", "/api/autostart", {"on": True})
+    assert status == 409 and b"did not allow" in answer
 
 
 def test_stop_withdraws_the_question(server):

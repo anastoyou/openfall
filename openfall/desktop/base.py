@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import logging
 import os
 import re
 import subprocess
@@ -11,8 +12,12 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, NamedTuple
 
+from send2trash import send2trash
+
 from ..core.config import child_environment, no_window
 from ..core.registry import ToolError
+
+log = logging.getLogger(__name__)
 
 # Also the browser tab that shows OpenFall on Linux: "OpenFall - Google Chrome"
 OWN_TITLE = re.compile(r"OpenFall( [-—–] .*)?")
@@ -22,6 +27,7 @@ MEDIA_KEYS = {
 }
 USER_PAUSE = 1.2  # Seconds without mouse movement before the assistant goes on
 MAX_USER_WAIT = 30
+TRASH_TRIES = 15
 
 
 class Box(NamedTuple):
@@ -105,6 +111,37 @@ class Desktop:
     def reveal(self, path: Path) -> None:
         """Show a file in the file manager, without opening the file itself."""
         self.open(str(path.parent))
+
+    def trash(self, path: Path) -> Path | None:
+        """Move to the trash. Returns where it is there, or None when that is unknown."""
+        started = time.time() - 3  # Some file systems count in steps of two seconds
+        send2trash(str(path))
+        for _ in range(TRASH_TRIES):  # A virus scanner may still hold what is new there
+            place = self._in_trash(path, started)
+            if place:
+                return place
+            time.sleep(0.1)
+        return None
+
+    def _in_trash(self, path: Path, since: float) -> Path | None:
+        return None
+
+    def trash_note(self, place: Path) -> Path | None:
+        """The file in which the trash keeps where an item came from."""
+        return None
+
+    def forget_trashed(self, place: Path) -> None:
+        """After an item was put back, the trash must not list it any more."""
+        note = self.trash_note(place)
+        for left in reversed(range(TRASH_TRIES)):
+            try:
+                if note:
+                    note.unlink(missing_ok=True)
+                return
+            except OSError:
+                if not left:
+                    log.warning("The trash still lists something that was put back")
+                time.sleep(0.1)
 
     def folders(self) -> dict[str, str]:
         home = Path.home()

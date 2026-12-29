@@ -11,10 +11,10 @@ from pathlib import Path
 from typing import Any
 
 from PIL import Image, ImageOps
-from send2trash import send2trash
 
 from openfall.core.attachments import uploads_folder
 from openfall.core.config import data_dir
+from openfall.core.memory import MemoryStore
 from openfall.core.permissions import Risk
 from openfall.core.registry import ToolError, ToolResult, tool
 from openfall.desktop import desktop
@@ -74,6 +74,23 @@ def _write_risk(arguments: dict[str, Any]) -> Risk:
 
 def _transfer_risk(arguments: dict[str, Any]) -> Risk:
     paths = (_path(arguments["source"]), _path(arguments["destination"]))
+    risky = any(_is_protected(path) or _names(path) & PRIVATE_NAMES for path in paths)
+    return Risk.SENSITIVE if risky else Risk.CHANGE
+
+
+def _change(number: int) -> dict[str, Any]:
+    """A change by its number. 0 stands for the newest one that is not undone."""
+    for row in MemoryStore().changes():
+        if row["id"] == number or not (number or row["undone"]):
+            return row
+    raise ToolError("There is no such change to undo. list_file_changes shows them.")
+
+
+def _undo_risk(arguments: dict[str, Any]) -> Risk:
+    row = _change(arguments["change"])
+    paths = [_path(row["before"])]
+    if row["kind"] == "moved":
+        paths.append(_path(row["now"]))
     risky = any(_is_protected(path) or _names(path) & PRIVATE_NAMES for path in paths)
     return Risk.SENSITIVE if risky else Risk.CHANGE
 
@@ -216,20 +233,74 @@ def copy_item(source: str, destination: str) -> str:
 
 
 @tool(risk=_transfer_risk, timeout=600)
-def move_item(source: str, destination: str) -> str:
-    """Move or rename a file or folder. Never overwrites."""
+def move_item(source: str, destination: str) -> ToolResult:
+    """Move or rename a file or folder. Never overwrites. Can be undone."""
     item = _existing(source)
     target = _new_destination(item, destination)
     shutil.move(item, target)
-    return f"Moved to {target}"
+    change = MemoryStore().add_change("moved", item, target)
+    return ToolResult(True, f"Moved to {target}", change=change)
 
 
 @tool(risk=Risk.SENSITIVE, timeout=300)
-def delete_item(path: str) -> str:
-    """Move a file or folder to the Recycle Bin or Trash."""
+def delete_item(path: str) -> ToolResult:
+    """Move a file or folder to the Recycle Bin or Trash. Can be undone."""
     item = _existing(path)
     home = Path.home().resolve()
     if item == Path(item.anchor) or home.is_relative_to(item) or _is_protected(item):
         raise ToolError("That location is protected and cannot be deleted.")
-    send2trash(str(item))
-    return f"Moved to the trash: {item}"
+    place = desktop.trash(item)
+    change = MemoryStore().add_change("deleted", item, place)
+    text = f"Moved to the trash: {item}" if place else (
+        f"Deleted: {item}. It was not found in the trash, so this cannot be undone."
+    )
+    return ToolResult(True, text, change=change)
+
+
+@tool()
+def list_file_changes() -> list[dict[str, Any]]:
+    """The last 50 changes by move_item and delete_item, newest first."""
+    return [
+        {"change": row["id"], "kind": row["kind"], "from": row["before"],
+         "to": row["now"] if row["kind"] == "moved" else "trash",
+         "time": row["created"][:16], "undone": bool(row["undone"])}
+        for row in MemoryStore().changes()[:50]
+    ]
+
+
+@tool(risk=_undo_risk, timeout=600)
+def undo_file_change(change: int = 0) -> str:
+    """Put a moved, renamed or deleted file or folder back where it was. Never overwrites.
+
+    0 undoes the newest change. Undo several changes one by one, the newest first.
+    """
+    row = _change(change)
+    before, now = _path(row["before"]), Path(row["now"])
+    deleted = row["kind"] == "deleted"
+    if row["undone"]:
+        raise ToolError("That was already undone.")
+    if not row["now"]:
+        raise ToolError(f"{before.name} did not go to the trash, so it cannot be put back.")
+    if os.path.lexists(before):
+        raise ToolError(f"Not undone, because something else is there now: {before}")
+    if not os.path.lexists(now):
+        if deleted:
+            raise ToolError(
+                f"{before.name} is no longer in the trash, so it cannot be put back."
+            )
+        raise ToolError(f"{before.name} is no longer at {now}, so it cannot be put back.")
+    try:
+        before.parent.mkdir(parents=True, exist_ok=True)
+        shutil.move(now, before)
+    except OSError as exc:
+        reason = exc.strerror or exc
+        if deleted:
+            raise ToolError(
+                f"{before.name} could not be put back: {reason}. Restore it in the trash "
+                "yourself."
+            ) from exc
+        raise ToolError(f"{before.name} could not be put back: {reason}.") from exc
+    MemoryStore().mark_undone(row["id"])
+    if deleted:
+        desktop.forget_trashed(now)
+    return f"Put back: {before}"

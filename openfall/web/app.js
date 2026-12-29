@@ -1,6 +1,8 @@
 'use strict';
 
-const $ = id => document.getElementById(id);
+// The small hands-free window, where the browser makes it and not the app
+let ownWindow = null;
+const $ = id => document.getElementById(id) ?? ownWindow?.document.getElementById(id);
 let token = sessionStorage.getItem('token') || '';
 
 let state = null;
@@ -10,8 +12,6 @@ let busy = false;
 let recording = 'off';
 let running = null;  // The chat whose task is running
 shownSource = 'computer';
-let audio = null;
-let speechNumber = 0;
 
 const EXAMPLES = [
   ['sound', 'Set the volume to 30%'],
@@ -27,7 +27,7 @@ async function api(method, path, body) {
   });
   if (!response.ok) {
     const data = await response.json().catch(() => ({}));
-    throw new Error(typeof data.detail === 'string' ? data.detail : 'Check the values and try again.');
+    throw new Error(typeof data.detail === 'string' ? said(data.detail) : t('Check the values and try again.'));
   }
   return response;
 }
@@ -57,13 +57,15 @@ function append(element) {
 
 function show(item) {
   if (trackWork(item)) return;
+  const text = item.type === 'user' ? '' : said(item.text);
   if (item.type === 'user') { append(userMessage(item)); return; }
   if (item.type === 'file') { append(sentFile(item)); return; }
+  if (item.type === 'changes') { append(changesCard(item)); return; }
   const message = make('div', 'message ' + item.type);
-  addFormatted(message, item.text);
+  addFormatted(message, text);
   if (item.type === 'reply') {
-    const read = make('button', 'read quiet', 'Read aloud');
-    read.onclick = attempt(() => speak(item.text));
+    const read = make('button', 'read quiet', t('Read aloud'));
+    read.onclick = attempt(() => speak(text));
     message.append(read);
   }
   append(message);
@@ -83,20 +85,20 @@ async function findEngine() {
 // Shown when no AI was found. Installing and signing in happen in Anthropic's own window.
 function setupCard() {
   const card = make('div', 'setup');
-  card.append(make('p', '', engine.problem));
+  card.append(make('p', '', said(engine.problem)));
   const actions = make('div', 'actions');
   const add = (label, action, primary) => {
     const button = make('button', primary ? 'primary' : '', label);
     button.onclick = attempt(action);
     actions.append(button);
   };
-  if (engine.claude_code) add('Sign in to Claude Code', () => api('POST', 'setup', {action: 'login'}), true);
-  else add('Install Claude Code', () => api('POST', 'setup', {action: 'install'}), true);
+  if (engine.claude_code) add(t('Sign in to Claude Code'), () => api('POST', 'setup', {action: 'login'}), true);
+  else add(t('Install Claude Code'), () => api('POST', 'setup', {action: 'install'}), true);
   // Claude comes first. This is for people who do not have it.
-  add('Connect free AI', connectFree);
-  add('Use an API key', openSettings);
-  add('Check again', findEngine);
-  card.append(actions, make('p', 'engine', FREE_NOTE));
+  add(t('Connect free AI'), connectFree);
+  add(t('Use an API key'), openSettings);
+  add(t('Check again'), findEngine);
+  card.append(actions, make('p', 'engine', t(FREE_NOTE)));
   return card;
 }
 
@@ -104,7 +106,7 @@ const FREE_NOTE = 'The free AI uses your own free OpenRouter account and has a d
   'Your messages and screenshots go to free AI services, which may keep them and train on them.';
 async function connectFree() {
   await api('POST', 'free/connect');
-  notice('Sign in and agree in your browser, then come back here.');
+  notice(t('Sign in and agree in your browser, then come back here.'));
 }
 
 // How many requests the free AI still allows today.
@@ -113,7 +115,7 @@ async function showFreeLeft() {
   if (engine?.provider !== 'free') { box.hidden = true; return; }
   const today = await getJson('GET', 'free').catch(() => null);
   box.hidden = !today || engine?.provider !== 'free';
-  if (today) box.textContent = `${today.left} of ${today.limit} free requests left today`;
+  if (today) box.textContent = t('{left} of {limit} free requests left today', today);
 }
 
 function showWelcome() {
@@ -122,24 +124,24 @@ function showWelcome() {
   const mark = make('img', 'mark');
   mark.src = '/web/icon.png';
   mark.alt = '';
-  box.append(mark, make('h1', '', 'What should your computer do?'));
+  box.append(mark, make('h1', '', t('What should your computer do?')));
   if (!engine) {
-    box.append(make('p', '', 'Looking for an AI on this computer…'));
+    box.append(make('p', '', t('Looking for an AI on this computer…')));
   } else if (!engine.ready) {
     box.append(setupCard());
   } else {
-    box.append(make('p', '', 'Type, speak or drop a file here, in any language.'));
-    box.append(make('p', 'engine', `Using ${engine.label}${engine.model ? ': ' + engine.model : ''}`));
+    box.append(make('p', '', t('Type, speak or drop a file here, in any language.')));
+    box.append(make('p', 'engine', t('Using {name}', {name: said(engine.label) + (engine.model ? ': ' + engine.model : '')})));
     const examples = make('div', 'examples');
     for (const [sign, text] of EXAMPLES) {
       const button = make('button');
-      button.append(icon(sign), make('span', '', text));
-      button.onclick = attempt(() => ask(text));
+      button.append(icon(sign), make('span', '', t(text)));
+      button.onclick = attempt(() => ask(t(text)));
       examples.append(button);
     }
     box.append(examples, make('p', 'downloads'));
   }
-  if (state.limits) box.append(make('p', 'engine', state.limits));
+  if (state.limits) box.append(make('p', 'engine', said(state.limits)));
   $('messages').replaceChildren(box);
   showDownloads();
 }
@@ -150,7 +152,7 @@ let counted = false;
 function showDownloads() {
   const line = document.querySelector('.downloads');
   if (!line || !downloads) return;
-  const write = count => { line.textContent = `${count.toLocaleString()} ${count === 1 ? 'download' : 'downloads'} so far`; };
+  const write = count => { line.textContent = t('{count} downloads so far', {count: count.toLocaleString(locale)}); };
   if (counted || matchMedia('(prefers-reduced-motion: reduce)').matches) { write(downloads); return; }
   counted = true;
   const began = performance.now();
@@ -165,18 +167,20 @@ function showDownloads() {
 // Chats
 
 function renderChats() {
-  const chats = state.conversations.filter(chat => chat.source === shownSource);
+  const chats = found ?? state.conversations.filter(chat => chat.source === shownSource);
+  $('sources').hidden = Boolean(found);
   $('sources').replaceChildren(sourceTabs(state.conversations, renderChats));
   $('chats').replaceChildren(...chats.map(chat => {
     const row = make('div', 'chat' + (chat.id === conversation ? ' active' : ''));
-    const open = make('button', '', chat.title);
+    const open = ownDirection(make('button', '', chat.title));
     open.title = chat.title;
+    if (chat.found) open.append(make('small', '', chat.found));
     open.onclick = attempt(() => openChat(chat.id));
     const remove = make('button');
     remove.append(icon('close'));
-    remove.setAttribute('aria-label', 'Delete chat: ' + chat.title);
+    remove.setAttribute('aria-label', t('Delete chat: {name}', {name: chat.title}));
     remove.onclick = attempt(async () => {
-      if (!confirm('Delete this chat permanently?')) return;
+      if (!confirm(t('Delete this chat permanently?'))) return;
       await api('DELETE', 'conversations/' + chat.id);
       if (chat.id === conversation) newChat();
       await refresh();
@@ -185,12 +189,13 @@ function renderChats() {
     if (chat.id === running) open.append(make('i', 'dot'));
     return row;
   }));
-  if (!chats.length) $('chats').append(make('p', 'none', shownSource === 'phone'
-    ? 'Chats that you start on a phone will be here.' : 'Your chats will be here.'));
+  if (!chats.length) $('chats').append(make('p', 'none', found ? t('Nothing found.') : shownSource === 'phone'
+    ? t('Chats that you start on a phone will be here.') : t('Your chats will be here.')));
 }
 
 async function refresh() {
   state = await getJson('GET', 'state');
+  await lookAgain();
   renderChats();
 }
 
@@ -211,68 +216,39 @@ async function openChat(id) {
   $('messages').replaceChildren();
   replay(items, busy);
   $('messages').scrollTop = $('messages').scrollHeight;
+  showMatch();
   renderChats();
   document.body.classList.remove('show-chats');
 }
 
 // Voice
 
-function stopSpeaking() {
-  speechNumber += 1;
-  if (audio) {
-    audio.pause();
-    URL.revokeObjectURL(audio.src);
-    audio = null;
-  }
+const loadSpeech = (text, voice) => api('POST', 'speak', {text, voice}).then(response => response.blob());
+
+let answers = 0;
+async function afterAnswer() {
+  const number = ++answers;
+  const finished = await endSpeech();
+  if (busy || !finished || number !== answers) return;
+  if ($('hands-free').checked) await listen('start');
+  else await fallAsleep(!state.settings.speak_replies);
 }
 
-// The first sentence is spoken at once, while the next part is being prepared.
-function speechParts(text) {
-  const parts = [];
-  for (const sentence of text.replace(/```[^]*?(```|$)/g, ' ').split(/(?<=[.!?])\s+|\n+/)) {
-    if (!sentence.trim()) continue;
-    if (parts.length > 1 && parts.at(-1).length + sentence.length < 250) parts[parts.length - 1] += ' ' + sentence;
-    else parts.push(sentence);
+// "Hey OpenFall" opens the small window, unless the user is looking at this one. After the
+// answer everything is as before.
+let woken = false;
+async function wakeUp() {
+  if (!document.hasFocus() && !flyout) {
+    woken = true;
+    await setFlyout(true);
   }
-  return parts;
+  await listen('start');
 }
-
-async function speak(text, voice) {
-  stopSpeaking();
-  const number = speechNumber;
-  const parts = speechParts(text);
-  const load = part => {
-    const loading = part && api('POST', 'speak', {text: part, voice}).then(response => response.blob());
-    loading?.catch(() => {});  // Reported when its turn comes
-    return loading;
-  };
-  let next = load(parts[0]);
-  for (let index = 0; index < parts.length; index++) {
-    const blob = await next;
-    if (number !== speechNumber) return false;
-    next = load(parts[index + 1]);
-    if (!blob.size) continue;
-    if (audio) URL.revokeObjectURL(audio.src);
-    audio = new Audio(URL.createObjectURL(blob));
-    updateStatus();
-    const player = audio;
-    await new Promise((resolve, reject) => {
-      player.onended = resolve;
-      player.onpause = resolve;
-      player.onerror = () => reject(new Error('The reply could not be played.'));
-      player.play().catch(reject);
-    });
-    if (number !== speechNumber) return false;
-  }
-  stopSpeaking();
-  updateStatus();
-  return true;
-}
-
-async function speakThenListen(text) {
-  const finished = !state.settings.speak_replies || await speak(text);
-  const interrupted = !finished;
-  if ($('hands-free').checked && !busy && !interrupted) await listen('start');
+async function fallAsleep(showReply) {
+  if (!woken) return;
+  woken = false;
+  await setFlyout(false);
+  if (showReply && (state.can_float || state.can_pin)) await api('POST', 'show');
 }
 
 const listen = action => {
@@ -289,7 +265,7 @@ function drawCode(rows) {
   const margin = 4;  // Scanners need a quiet white border
   canvas.width = canvas.height = (rows.length + 2 * margin) * dot;
   canvas.setAttribute('role', 'img');
-  canvas.setAttribute('aria-label', 'QR code to connect a phone');
+  canvas.setAttribute('aria-label', t('QR code to connect a phone'));
   const pen = canvas.getContext('2d');
   pen.fillStyle = '#fff';
   pen.fillRect(0, 0, canvas.width, canvas.height);
@@ -303,10 +279,11 @@ function drawCode(rows) {
 async function renderPhone(box) {
   const phone = await getJson('GET', 'phone');
   const words = make('div');
-  words.append(make('strong', '', phone.connected ? 'Phone connected' : 'Control this computer from your phone'));
-  words.append(make('p', '', phone.problem || (phone.qr.length
-    ? 'Scan this with the camera of an iPhone or Android phone, or with the OpenFall app. Or open the link in a browser on any computer. Each code connects one device, on any network.'
-    : 'Preparing the connection. This can take ten minutes or more. The QR code appears here as soon as it works.')));
+  words.append(make('strong', '', phone.connected ? t('Phone connected') : t('Control this computer from your phone')));
+  words.append(make('p', '', said(phone.problem) || (phone.qr.length
+    ? t('Scan this with the camera of an iPhone or Android phone, or with the OpenFall app. Or open the link in a browser on any computer. Each code connects one device, on any network.') + ' ' +
+      (phone.can_remember ? '' : t('This computer has no password store, so devices have to scan again when OpenFall was restarted.'))
+    : t('Preparing the connection. This can take ten minutes or more. The QR code appears here as soon as it works.'))));
   const actions = make('div', 'actions');
   const add = (label, action) => {
     const button = make('button', '', label);
@@ -314,13 +291,39 @@ async function renderPhone(box) {
     button.onclick = attempt(() => action(button));
     actions.append(button);
   };
-  if (phone.link) add('Copy link', async button => {
+  if (phone.link) add(t('Copy link'), async button => {
     await navigator.clipboard.writeText(phone.link);
-    button.textContent = 'Copied';
+    button.textContent = t('Copied');
   });
-  if (phone.paired) add('Disconnect all', () => api('POST', 'phone/disconnect'));
   words.append(actions);
   box.replaceChildren(...(phone.qr.length ? [drawCode(phone.qr)] : []), words);
+  showDevices($('phone-devices'), phone.devices);
+}
+
+// Devices that may connect. Removing one works at once, also while it is connected.
+let deviceProblem = '';
+function showDevices(list, devices) {
+  const row = (label, details, action, path) => {
+    const item = make('li');
+    const words = make('span', '', label);
+    if (details) words.append(make('small', '', details));
+    const remove = make('button', 'danger', action);
+    remove.type = 'button';
+    remove.onclick = async () => {
+      deviceProblem = '';
+      await api('DELETE', 'phone/devices' + path).catch(error => { deviceProblem = error.message; });
+      attempt(async () => showDevices(list, (await getJson('GET', 'phone')).devices))();
+    };
+    item.append(words, remove);
+    return item;
+  };
+  const day = time => new Date(time).toLocaleString(locale, {dateStyle: 'medium', timeStyle: 'short'});
+  list.replaceChildren(...devices.map(device => row(device.name,
+    `${device.connected ? t('Connected now.') : t('Last connected {date}.', {date: day(device.seen)})} ${t('Added {date}.', {date: day(device.added)})}`,
+    t('Remove'), '/' + device.id)));
+  if (devices.length > 1) list.append(row('', '', t('Remove all'), ''));
+  if (deviceProblem) list.append(make('li', 'problem', deviceProblem));
+  if (list.id === 'devices' && !devices.length) list.append(make('li', '', t('No devices yet.')));
 }
 
 async function openPhone() {
@@ -337,7 +340,7 @@ $('close-phone').onclick = () => $('phone').close();
 function showPin() {
   const on = state.settings.keep_on_top;
   $('pin').setAttribute('aria-pressed', on);
-  $('pin').title = on ? 'Stop keeping on top' : 'Keep on top of other windows';
+  $('pin').title = on ? t('Stop keeping on top') : t('Keep on top of other windows');
 }
 $('pin').onclick = attempt(async () => {
   state = await getJson('PUT', 'settings', {...state.settings, keep_on_top: !state.settings.keep_on_top});
@@ -362,18 +365,55 @@ $('speed').onchange = attempt(async event => {
 
 let flyout = false;
 async function setFlyout(on) {
-  if (on === flyout || !state.can_float) return;
+  if (on === flyout) return;
   if (on) $('settings').close();
-  await api('POST', 'flyout', {on});
-  flyout = on;
-  document.body.classList.toggle('mini', on);
-  $('flyout').hidden = !on;
-  if (!on) $('messages').scrollTop = $('messages').scrollHeight;
+  if (!state.can_float) {
+    if (on) await floatPage();
+    else ownWindow.close();
+    return;
+  }
+  flyout = (await getJson('POST', 'flyout', {on})).on;  // Not in full screen on a Mac
+  document.body.classList.toggle('mini', flyout);
+  $('flyout').hidden = !flyout;
+  if (!flyout) $('messages').scrollTop = $('messages').scrollHeight;
 }
+
+// Browsers such as Chrome and Edge can show a part of a page above other apps. They allow it
+// only after a click. So after "Hey OpenFall" the page itself listens, which works too.
+async function floatPage() {
+  const small = await window.documentPictureInPicture?.requestWindow({width: 380, height: 84})
+    .catch(error => { if (error.name !== 'NotAllowedError') throw error; });
+  if (!small) return;
+  const {document: page} = small;
+  for (const name of ['lang', 'dir']) page.documentElement[name] = document.documentElement[name];
+  page.title = document.title;
+  page.head.append(...[...document.querySelectorAll('link[rel=stylesheet]')].map(link => link.cloneNode()));
+  page.body.className = 'mini';
+  const box = $('flyout');
+  const icons = document.querySelector('body > svg');
+  page.body.append(icons.cloneNode(true), box);
+  ownWindow = small;
+  flyout = true;
+  box.hidden = false;
+  updateStatus();
+  small.addEventListener('pagehide', () => {
+    document.body.append(box);
+    ownWindow = null;
+    flyout = false;
+    box.hidden = true;
+    // Closed by the user, who may not see the page. The microphone must not stay on.
+    setTimeout(() => { if (document.hidden && $('hands-free').checked) handlers.hidden(); }, 500);
+  });
+}
+$('flyout-answer').onclick = attempt(async () => {
+  window.focus();
+  returnToFlyout = true;
+  await setFlyout(false);
+});
 
 let dragFrom = null;
 $('flyout').onpointerdown = event => {
-  if (event.button === 0 && !event.target.closest('button')) dragFrom = [event.screenX, event.screenY];
+  if (state.can_float && event.button === 0 && !event.target.closest('button')) dragFrom = [event.screenX, event.screenY];
 };
 $('flyout').onpointerup = () => { dragFrom = null; };
 $('flyout').onpointermove = attempt(async event => {
@@ -382,11 +422,13 @@ $('flyout').onpointermove = attempt(async event => {
   await api('POST', 'flyout/drag');
 });
 $('flyout').ondblclick = attempt(async event => {
-  if (!event.target.closest('button')) await setFlyout(false);
+  if (event.target.closest('button')) return;
+  if (ownWindow) window.focus();
+  await setFlyout(false);
 });
 $('flyout-stop').onclick = attempt(async () => {
   if (busy) await api('POST', 'stop');
-  else { stopSpeaking(); updateStatus(); }
+  else silence();
 });
 // In the flyout a pause ends each sentence, so the button only pauses listening.
 $('flyout-mic').onclick = attempt(() => listen(recording === 'listening' ? 'cancel' : 'start'));
@@ -397,13 +439,13 @@ let putOff = [];
 function showUpdate() {
   const {version, page, can_install, status, progress, problem} = state.update;
   $('update').hidden = !status && (!(problem || version) || putOff.includes(problem || version));
-  $('update-text').textContent = status === 'downloading' ? `Downloading OpenFall ${version}: ${progress}%`
-    : status ? 'Installing the update. OpenFall closes and opens again by itself.'
-    : problem || `OpenFall ${version} is available.`;
+  $('update-text').textContent = status === 'downloading' ? t('Downloading OpenFall {version}: {progress}%', {version, progress})
+    : status ? t('Installing the update. OpenFall closes and opens again by itself.')
+    : said(problem) || t('OpenFall {version} is available.', {version});
   $('update-page').hidden = !page || Boolean(status);
   if (page) $('update-page').href = page;
   $('update-now').hidden = !can_install || Boolean(status);
-  $('update-now').textContent = problem ? 'Try again' : 'Update now';
+  $('update-now').textContent = problem ? t('Try again') : t('Update now');
   $('update-later').hidden = Boolean(status);
 }
 $('update-now').onclick = attempt(() => api('POST', 'update'));
@@ -416,35 +458,32 @@ $('update-later').onclick = () => {
 
 function updateStatus(text) {
   const approvals = $('approvals').childElementCount;
-  const speaking = audio !== null;
-  $('status').textContent = approvals ? 'Waiting for your permission'
-    : recording === 'listening' ? 'Listening…'
-    : recording === 'transcribing' ? 'Understanding your speech…'
-    : text || (busy ? 'Working…' : speaking ? 'Speaking…' : 'Ready');
+  const speaking = speech !== null;
+  $('status').textContent = approvals ? t('Waiting for your permission')
+    : recording === 'listening' ? t('Listening…')
+    : recording === 'transcribing' ? t('Understanding your speech…')
+    : text || (busy ? t('Working…') : speaking ? t('Speaking…') : t('Ready'));
   $('flyout-status').textContent = $('status').textContent;
   $('orb').className = recording === 'listening' ? 'listening'
     : busy || recording === 'transcribing' ? 'working' : speaking ? 'speaking' : '';
+  $('flyout-answer').hidden = !approvals;
   $('flyout-stop').hidden = !busy && !speaking;
   $('flyout-mic').hidden = busy || speaking;
   $('flyout-mic').classList.toggle('listening', recording === 'listening');
-  $('flyout-mic').title = recording === 'listening' ? 'Pause listening' : 'Speak';
-  $('stop').hidden = !busy;
-  $('send').hidden = busy;
+  $('flyout-mic').title = recording === 'listening' ? t('Pause listening') : t('Speak');
+  showSend();
   $('mic').disabled = busy || recording === 'transcribing';
   $('mic').classList.toggle('listening', recording === 'listening');
-  $('mic').setAttribute('aria-label', recording === 'listening' ? 'Finish speaking' : 'Speak');
+  $('mic').setAttribute('aria-label', recording === 'listening' ? t('Finish speaking') : t('Speak'));
 }
 
 function showApproval(event) {
   if (document.querySelector(`[data-approval="${event.id}"]`)) return;
   const card = make('div', 'approval');
   card.dataset.approval = event.id;
-  card.append(make('strong', '', 'Allow this?'));
-  card.append(make('p', '', `${toolLabel(event.tool)}: ${event.description}`));
-  if (Object.keys(event.arguments).length)
-    card.append(make('pre', '', JSON.stringify(event.arguments, null, 2)));
+  card.append(make('strong', '', t('Allow this?')), ...approvalDetails(event));
   const actions = make('div', 'actions');
-  for (const [label, approved] of [['Don’t allow', false], ['Allow once', true]]) {
+  for (const [label, approved] of [[t('Don’t allow'), false], [t('Allow once'), true]]) {
     const button = make('button', approved ? 'primary' : '', label);
     button.type = 'button';
     button.onclick = attempt(() => api('POST', 'approval', {id: event.id, approved}));
@@ -460,6 +499,7 @@ const handlers = {
     if (!state?.phone) return;
     const boxes = document.querySelectorAll('.phone-card');
     boxes.forEach(box => { if (box.isConnected) attempt(() => renderPhone(box))(); });
+    if ($('settings').open) attempt(renderDevices)();
   },
   show_phone() { attempt(openPhone)(); },
   // The window went to the hidden icons, so the microphone must not stay on.
@@ -474,12 +514,25 @@ const handlers = {
     recording = event.recording;
     $('approvals').replaceChildren();
     event.approvals.forEach(showApproval);
+    showQueue(event.queue);
+    if (!busy) endSpeech();  // The end may have been missed
   },
+  queue(event) { showQueue(event.items); },
+  undone(event) { markUndone(event.changes); },
+  silence() { silence(); },
   recording(event) {
     recording = event.state;
-    if (event.nothing_said && $('hands-free').checked && !busy) attempt(() => listen('start'))();
+    if (!event.nothing_said || busy) return;
+    if ($('hands-free').checked) attempt(() => listen('start'))();
+    else attempt(() => fallAsleep(false))();
   },
-  notice(event) { notice(event.text); },
+  wake() { attempt(wakeUp)(); },
+  wake_note(event) {
+    if (state) state.wake_note = event.text;
+    $('wake-note').textContent = said(event.text);
+  },
+  servers() { if ($('settings').open) attempt(renderServers)(); },
+  notice(event) { notice(said(event.text)); },
   update(event) {
     if (!state) return;
     state.update = event;
@@ -487,7 +540,7 @@ const handlers = {
   },
   approval(event) {
     showApproval(event);
-    if (!flyout) return;
+    if (!flyout || ownWindow) return;  // The browser's small window has a button for it
     returnToFlyout = true;  // The question needs the full window
     attempt(() => setFlyout(false))();
   },
@@ -503,8 +556,9 @@ const handlers = {
     lastRequest = {text: event.text, files: event.files.map(file => file.id)};
     filesWereSent(event.files);
     startedAt = Date.now();
-    stopSpeaking();
-    if (conversation === null && !event.from_phone) {  // A new chat on a phone stays there
+    if (!event.queued) stopSpeaking();  // The reply before it may still be read aloud
+    // A new chat on a phone stays there, and a message that waited has its own chat
+    if (conversation === null && !event.from_phone && !event.queued) {
       conversation = event.conversation;
       $('messages').replaceChildren();
     }
@@ -523,7 +577,7 @@ const handlers = {
       await refresh();
       if ($('settings').open) { form.provider.value = state.settings.provider; renderProviderFields(); }
       await findEngine();
-      if (engine.ready) notice(`Connected. Using ${engine.label}.`);
+      if (engine.ready) notice(t('Connected. Using {name}.', {name: said(engine.label)}));
     })();
   },
   speed(event) {  // It may have been changed on a phone
@@ -550,41 +604,48 @@ function showPartial(text) {
 
 // What the task has used, under its last message.
 function showUsage(event) {
-  const about = event.estimated ? 'about ' : '';
-  const requests = event.requests === 1 ? '1 AI request' : `${event.requests} AI requests`;
-  const reused = event.reused ? `, ${event.reused.toLocaleString()} of them reused` : '';
-  const line = make('div', 'usage', `${requests} · ${about}${(event.input + event.output).toLocaleString()} tokens${reused}`);
-  line.title = 'Reused tokens are parts of the chat that the AI service still had. They cost much less.';
+  const count = (event.input + event.output).toLocaleString(locale);
+  const parts = [
+    event.requests === 1 ? t('1 AI request') : t('{count} AI requests', {count: event.requests}),
+    event.estimated ? t('about {count} tokens', {count}) : t('{count} tokens', {count}),
+    ...event.reused ? [t('{count} of them reused', {count: event.reused.toLocaleString(locale)})] : [],
+  ];
+  const line = make('div', 'usage', parts.join(' · '));
+  line.title = t('Reused tokens are parts of the chat that the AI service still had. They cost much less.');
   append(line);
 }
 
 let lastUsage = null;
-let lastReply = '';
+let replied = false;
 function receive(event) {
   handlers[event.type]?.(event);
   if (event.conversation !== undefined && event.conversation === conversation) {
     showPartial(event.type === 'partial' ? event.text : '');
-    if (['user', 'progress', 'reply', 'error', 'file'].includes(event.type)) show(event);
+    if (['user', 'progress', 'reply', 'error', 'file', 'changes'].includes(event.type)) show(event);
     if (event.type === 'tool_start') addStep(event);
     if (event.type === 'tool_end') {
       const steps = [...document.querySelectorAll('.step.running')];
       const step = steps.find(item => item.dataset.call === event.id);
       if (step) finishStep(step, event);
     }
-    if (event.text) $('flyout-text').textContent = event.text.replace(/[*`#]/g, '');
+    if (event.text) $('flyout-text').textContent = said(event.text).replace(/[*`#]/g, '');
     if (event.type === 'usage') lastUsage = event;
     if (event.type === 'idle' && lastUsage) {
       showUsage(lastUsage);
       lastUsage = null;
     }
-    if (event.type === 'reply' && !event.from_phone) lastReply = event.text;
-    if (event.type === 'idle' && lastReply) {
-      const text = lastReply;
-      lastReply = '';
-      attempt(() => speakThenListen(text))();
+    if (!event.from_phone) {
+      if (event.type === 'user') expectAnswer();
+      if (state.settings.speak_replies) readAnswer(event);
+      if (event.type === 'reply') replied = true;
+      if (event.type === 'idle') {
+        if (replied) attempt(afterAnswer)();
+        else endSpeech();
+        replied = false;
+      }
     }
   }
-  updateStatus(event.type === 'thinking' ? 'Thinking…' : '');
+  updateStatus(event.type === 'thinking' ? t('Thinking…') : '');
 }
 
 let connectedBefore = false;
@@ -599,10 +660,10 @@ function connect() {
   socket.onclose = () => {
     if (finished) return;
     if (state.update.status === 'installing') {  // Seen in a browser, where this page stays
-      document.body.replaceChildren(make('p', 'welcome', 'OpenFall opens again after the update. You can close this page.'));
+      document.body.replaceChildren(make('p', 'welcome', t('OpenFall opens again after the update. You can close this page.')));
       return;
     }
-    $('status').textContent = 'Reconnecting…';
+    $('status').textContent = t('Reconnecting…');
     setTimeout(connect, 1500);
   };
 }
@@ -615,32 +676,32 @@ function renderProviderFields() {
   const provider = form.provider.value;
   const chosen = state.providers[provider];
   $('base-url-row').hidden = !['ollama', 'custom'].includes(provider);
-  form.model.placeholder = provider === 'custom' ? 'Enter a model name' : 'Chosen automatically';
+  form.model.placeholder = provider === 'custom' ? t('Enter a model name') : t('Chosen automatically');
   const withKey = chosen && (chosen.needs_key || provider === 'custom') ? [provider] : [];
   $('keys').replaceChildren(...withKey.map(name => {
     const details = state.providers[name];
     const row = make('div', 'key');
     if (name === 'free') {
-      row.append(make('p', '', details.has_key ? 'The free AI is connected.' : FREE_NOTE));
-      const connect = make('button', '', details.has_key ? 'Connect again' : 'Connect free AI');
+      row.append(make('p', '', details.has_key ? t('The free AI is connected.') : t(FREE_NOTE)));
+      const connect = make('button', '', details.has_key ? t('Connect again') : t('Connect free AI'));
       connect.type = 'button';
       connect.onclick = settingsAttempt(async () => {
         await api('POST', 'free/connect');
-        $('test-result').textContent = 'Sign in and agree in your browser, then come back here.';
+        $('test-result').textContent = t('Sign in and agree in your browser, then come back here.');
       });
       row.append(connect);
     }
-    const label = make('label', '', `${details.label} key`);
+    const label = make('label', '', t('{name} key', {name: said(details.label)}));
     const input = make('input');
     input.type = 'password';
     input.autocomplete = 'off';
     input.dataset.provider = name;
-    input.placeholder = details.key_saved ? 'Saved. Enter a new key to replace it.'
-      : details.has_key ? 'Found on this computer' : 'Paste your key';
+    input.placeholder = details.key_saved ? t('Saved. Enter a new key to replace it.')
+      : details.has_key ? t('Found on this computer') : t('Paste your key');
     label.append(input);
     if (name !== 'free') row.append(label);
     if (details.key_saved) {
-      const remove = make('button', 'danger', 'Remove');
+      const remove = make('button', 'danger', t('Remove'));
       remove.type = 'button';
       remove.onclick = settingsAttempt(async () => {
         await api('DELETE', 'keys/' + name);
@@ -668,24 +729,74 @@ async function renderSaved(kind, action, describe) {
       await api('DELETE', `${kind}/${item.id}`);
       await renderSaved(kind, action, describe);
     });
-    row.append(make('span', '', describe(item)), remove);
+    row.append(ownDirection(make('span', '', describe(item))), remove);
     return row;
   }));
-  if (!items.length) $(kind).append(make('li', '', 'Nothing yet.'));
+  if (!items.length) $(kind).append(make('li', '', t('Nothing yet.')));
 }
+
+async function renderDevices() {
+  showDevices($('devices'), (await getJson('GET', 'phone')).devices);
+}
+
+const REPEATS = {once: 'once', hourly: 'every hour', daily: 'every day', weekly: 'every week'};
+
+// Other MCP servers
+
+function showServers(servers) {
+  $('servers').replaceChildren(...servers.map(server => {
+    const item = make('li');
+    const words = make('span', '', server.name);
+    words.append(make('small', '', server.connecting ? t('Connecting…') : said(server.problem)
+      || (server.tools === 1 ? t('Connected, with 1 tool') : t('Connected, with {count} tools', {count: server.tools}))));
+    words.title = server.source;
+    if (server.problem && !server.connecting) words.lastChild.className = 'problem';
+    const add = (label, method, path, kind) => {
+      const button = make('button', kind, label);
+      button.type = 'button';
+      button.setAttribute('aria-label', `${label}: ${server.name}`);
+      button.onclick = serverAttempt(async () => showServers(await getJson(method, `servers/${server.id}${path}`)));
+      item.append(button);
+    };
+    item.append(words);
+    if (server.problem && !server.connecting) add(t('Try again'), 'POST', '/retry', '');
+    add(t('Remove'), 'DELETE', '', 'danger');
+    return item;
+  }));
+  if (!servers.length) $('servers').append(make('li', '', t('Nothing yet.')));
+}
+const renderServers = async () => showServers(await getJson('GET', 'servers'));
+const serverAttempt = action => async () => {
+  $('server-result').textContent = '';
+  try { await action(); } catch (error) {
+    $('server-result').textContent = error.message;
+    $('server-result').scrollIntoView({block: 'nearest'});
+  }
+};
+$('add-server').onclick = serverAttempt(async () => {
+  const [source, name, secrets] = ['source', 'name', 'secrets'].map(field => $('server-' + field));
+  showServers(await getJson('POST', 'servers', {source: source.value, name: name.value, secrets: secrets.value}));
+  source.value = name.value = secrets.value = '';
+  $('new-server').open = false;
+});
 
 async function openSettings() {
   await refresh();
   form.voice.replaceChildren(...Object.entries(state.voices).map(
-    ([name, label]) => new Option(label, name)));
-  form.provider.replaceChildren(new Option('Automatic', 'auto'), ...Object.entries(state.providers).map(
-    ([name, details]) => new Option(details.label, name)));
+    ([name, label]) => new Option(said(label), name)));
+  form.provider.replaceChildren(new Option(t('Automatic'), 'auto'), ...Object.entries(state.providers).map(
+    ([name, details]) => new Option(said(details.label), name)));
   form.language.replaceChildren(
-    new Option(`System language (${state.languages[state.system_language]})`, 'auto'),
+    new Option(t('System language ({name})', {name: state.languages[state.system_language]}), 'auto'),
     ...Object.entries(state.languages).map(([code, label]) => new Option(label, code)));
-  $('about').textContent = `OpenFall ${state.version} on ${state.system}, with ${state.tools} tools. ` +
-    (state.shortcut_problem ? `${state.shortcut_problem} Use the Stop button instead.`
-      : 'Ctrl+Alt+Q stops a task from anywhere.');
+  form.interface.replaceChildren(
+    new Option(t('System language ({name})', {name: INTERFACES[chosenInterface()]}), 'auto'),
+    ...Object.entries(INTERFACES).map(([code, label]) => new Option(label, code)));
+  $('about').textContent = [
+    t('OpenFall {version} on {system}, with {count} tools.', {version: state.version, system: state.system, count: state.tools}),
+    ...state.shortcut_problem ? [said(state.shortcut_problem), t('Use the Stop button instead.')]
+      : [t('Ctrl+Alt+Q stops a task from anywhere.')],
+  ].join(' ');
   for (const [name, value] of Object.entries(state.settings)) {
     const field = form.elements[name];
     if (!field) continue;
@@ -697,14 +808,35 @@ async function openSettings() {
       field.add(new Option(value, value));
     field.value = value;
   }
-  $('test-result').textContent = $('check-result').textContent = '';
+  $('autostart').checked = state.autostart;
+  $('wake-note').textContent = said(state.wake_note);
+  $('test-result').textContent = $('check-result').textContent = $('autostart-result').textContent = '';
   $('plugin-errors').textContent = Object.entries(state.plugin_errors)
-    .map(([file, error]) => `Plugin ${file} did not load: ${error}`).join('\n');
+    .map(([name, error]) => t('Plugin {name} did not load: {error}', {name, error})).join('\n');
   renderProviderFields();
-  await renderSaved('memories', 'Forget', memory => memory.text);
-  await renderSaved('schedules', 'Cancel', item =>
-    `${new Date(item.due).toLocaleString()} (${item.repeat}): ${item.task}`);
+  await renderDevices();
+  $('server-result').textContent = '';
+  await renderServers();
+  await renderSaved('memories', t('Forget'), memory => memory.text);
+  await renderSaved('schedules', t('Cancel'), item =>
+    `${new Date(item.due).toLocaleString(locale)} (${t(REPEATS[item.repeat] ?? item.repeat)}): ${item.task}`);
   $('settings').showModal();
+}
+
+// The system keeps this choice, so it is not one of the settings.
+async function saveAutostart() {
+  const on = $('autostart').checked;
+  $('autostart-result').textContent = '';
+  if (on === state.autostart) return true;
+  try {
+    state = await getJson('PUT', 'autostart', {on});
+    return true;
+  } catch (error) {
+    $('autostart').checked = state.autostart;
+    $('autostart-result').textContent = error.message;
+    $('autostart').scrollIntoView({block: 'center'});
+    return false;
+  }
 }
 
 async function saveSettings() {
@@ -720,11 +852,16 @@ async function saveSettings() {
   for (const input of $('keys').querySelectorAll('input'))
     if (input.value.trim())
       await api('PUT', 'keys/' + input.dataset.provider, {key: input.value.trim()});
+  const before = state.settings.interface;
   state = await getJson('PUT', 'settings', settings);
+  if (state.settings.interface !== before && await saveAutostart()) {
+    location.reload();  // In the other language
+    return false;
+  }
   renderChats();
   renderProviderFields();
   attempt(findEngine)();
-  return true;
+  return saveAutostart();
 }
 
 form.provider.onchange = () => {
@@ -740,16 +877,16 @@ form.onsubmit = event => {
 $('close-settings').onclick = () => $('settings').close();
 $('settings').onclose = stopSpeaking;
 $('try-voice').onclick = settingsAttempt(() => speak(
-  'Hello! I am OpenFall. Just tell me what you need.',
+  t('Hello! I am OpenFall. Just tell me what you need.'),
   form.voice.value));
 $('test-connection').onclick = settingsAttempt(async () => {
   if (!await saveSettings()) return;
-  $('test-result').textContent = 'Connecting…';
+  $('test-result').textContent = t('Connecting…');
   const models = await getJson('GET', 'models');
   $('models').replaceChildren(...models.map(name => new Option(name, name)));
   $('test-result').textContent = models.length === 1
-    ? 'Connected. 1 model is available.'
-    : `Connected. ${models.length} models are available.`;
+    ? t('Connected. 1 model is available.')
+    : t('Connected. {count} models are available.', {count: models.length});
 });
 
 // Composer
@@ -758,25 +895,28 @@ function resizeInput() {
   const input = $('input');
   input.style.height = 'auto';
   input.style.height = input.scrollHeight + 'px';
-  attachedChanged();
+  showSend();
 }
 
 // On this computer a file is shown in its folder. It is not opened, because it could be a program.
 const fileAction = {label: 'Show in folder', sign: 'folder', run: file => api('POST', `files/${file.id}/reveal`)};
-function attachedChanged() {
-  $('send').disabled = isCopying() || !($('input').value.trim() || attached.length);
-}
 
 async function ask(text, files = []) {
-  if (!(text || files.length) || busy) return false;
-  await api('POST', 'chat', {text, conversation, files});
+  if (!(text || files.length)) return false;
+  stopSpeaking();
+  const sent = await getJson('POST', 'chat', {text, conversation, files});
+  filesWereSent(files.map(id => ({id})));
+  if (sent.queued && conversation === null) {
+    await refresh();
+    await openChat(sent.conversation);
+  }
   return true;
 }
 
 $('composer').onsubmit = event => {
   event.preventDefault();
   attempt(async () => {
-    if (isCopying()) throw new Error('Wait until the files are copied.');
+    if (isCopying()) throw new Error(t('Wait until the files are copied.'));
     if (!await ask($('input').value.trim(), attached.map(file => file.id))) return;
     $('input').value = '';
     resizeInput();
@@ -784,7 +924,8 @@ $('composer').onsubmit = event => {
 };
 $('input').oninput = resizeInput;
 prepareAttaching();
-attachedChanged();
+prepareSearch(renderChats);
+showSend();
 $('input').onkeydown = event => {
   if (event.key === 'Enter' && !event.shiftKey && !event.isComposing) {
     event.preventDefault();
@@ -792,31 +933,35 @@ $('input').onkeydown = event => {
   }
 };
 $('mic').onclick = attempt(() => listen(recording === 'listening' ? 'stop' : 'start'));
-$('stop').onclick = attempt(() => api('POST', 'stop'));
+$('stop').onclick = attempt(async () => {
+  silence();
+  if (busy) await api('POST', 'stop');
+});
 $('hands-free').onchange = attempt(async event => {
   if (!event.target.checked) {
     if (recording === 'listening') await listen('cancel');
     return;
   }
   await setFlyout(true);
+  if (!flyout && !state.can_float) notice(t('This browser has no small window, so OpenFall listens in this page. Chrome and Edge have one.'));
   if (!busy && recording === 'off') await listen('start');
 });
 $('new-chat').onclick = newChat;
 $('open-settings').onclick = attempt(openSettings);
 $('check-update').onclick = async () => {
-  $('check-result').textContent = 'Looking…';
+  $('check-result').textContent = t('Looking…');
   try {
     const {version} = await getJson('POST', 'update/check');
     putOff = [];
     showUpdate();
-    $('check-result').textContent = version ? `OpenFall ${version} is available.` : 'This is the newest version.';
+    $('check-result').textContent = version ? t('OpenFall {version} is available.', {version}) : t('This is the newest version.');
   } catch (error) {
     $('check-result').textContent = error.message;
   }
 };
 $('quit').onclick = settingsAttempt(async () => {
   await api('POST', 'quit');
-  document.body.replaceChildren(make('p', 'welcome', 'OpenFall is closed. You can close this page.'));
+  document.body.replaceChildren(make('p', 'welcome', t('OpenFall is closed. You can close this page.')));
   finished = true;
 });
 $('menu').onclick = () => document.body.classList.toggle('show-chats');
@@ -824,9 +969,15 @@ $('menu').onclick = () => document.body.classList.toggle('show-chats');
 attempt(async () => {
   const code = location.hash.slice(1);
   history.replaceState(null, '', '/');
-  if (code) {
-    token = (await getJson('POST', 'open', {code})).token;
-    sessionStorage.setItem('token', token);
+  try {
+    if (code) {
+      token = (await getJson('POST', 'open', {code})).token;
+      sessionStorage.setItem('token', token);
+    }
+    state = await getJson('GET', 'state');
+    await loadInterface(state.settings.interface);
+  } finally {
+    document.body.classList.remove('loading');
   }
   await refresh();
   $('pin').hidden = !state.can_pin;

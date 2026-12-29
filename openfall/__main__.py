@@ -33,7 +33,7 @@ def _log_to_file(name: str) -> None:
     logging.getLogger("uvicorn.error").setLevel(logging.WARNING)
 
 
-def run_app(in_browser: bool, debug: bool) -> int:
+def run_app(in_browser: bool, debug: bool, hidden: bool = False) -> int:
     from . import hotkey, window
     from .desktop import desktop
     from .instance import Instance
@@ -42,6 +42,8 @@ def run_app(in_browser: bool, debug: bool) -> int:
     _log_to_file("openfall.log")
     instance = Instance()
     if not instance.claim():
+        if hidden:
+            return 0  # Nobody asked to see it
         return 0 if instance.ask("show") else 1
     desktop.prepare()
     view = window.create(in_browser)
@@ -52,7 +54,7 @@ def run_app(in_browser: bool, debug: bool) -> int:
     instance.publish(server.port, server.service.token)
     hotkey.watch(server.stop_task)
     try:
-        view.run(server.new_url, debug)
+        view.run(server.new_url, debug, hidden)
     finally:
         server.close()
         instance.release()
@@ -117,6 +119,12 @@ def run_doctor() -> int:
             line(False, "Tunnel", exc)
     else:
         line(True, "Tunnel", "downloaded when first used")
+    try:
+        import vosk  # noqa: F401
+    except (ImportError, OSError) as exc:
+        line(False, "Wake word", exc)
+    else:
+        line(True, "Wake word", "can be turned on in Settings")
     return 0
 
 
@@ -138,6 +146,9 @@ def main() -> int:
     parser.add_argument("command", nargs="?", default="app", choices=commands)
     parser.add_argument("--browser", action="store_true", help="show it in a browser")
     parser.add_argument("--debug", action="store_true", help="show developer tools")
+    parser.add_argument(
+        "--hidden", action="store_true", help="start without opening the window"
+    )
     parser.add_argument("--version", action="version", version=__version__)
     options = parser.parse_args()
     if options.command == "mcp":
@@ -148,7 +159,7 @@ def main() -> int:
         from .instance import Instance
 
         return 0 if Instance().ask("quit") else 1
-    return run_app(options.browser, options.debug)
+    return run_app(options.browser, options.debug, options.hidden)
 
 
 if __name__ == "__main__":

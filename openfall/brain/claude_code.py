@@ -13,14 +13,19 @@ import logging
 import os
 import secrets
 import shutil
-import signal
 import subprocess
 import sys
 import uuid
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
-from ..core.config import WINDOWS, child_environment, data_dir, no_window
+from ..core.config import (
+    WINDOWS,
+    child_environment,
+    data_dir,
+    end_program,
+    no_window,
+)
 from ..core.errors import AgentError
 from .agent import Task
 from .context import transcript
@@ -123,7 +128,8 @@ async def work(task: Task, engine: Engine) -> str:
 def _command(engine: Engine, task: Task, session: str, new_session: str) -> list[str]:
     folder = workspace()
     system = folder / "instructions.txt"
-    system.write_text(system_prompt(task.settings, task.store), encoding="utf-8")
+    text = system_prompt(task.settings, task.store, task.instructions)
+    system.write_text(text, encoding="utf-8")
     server = {
         "type": "http",
         "url": task.agent.tools_url,
@@ -138,7 +144,8 @@ def _command(engine: Engine, task: Task, session: str, new_session: str) -> list
         "--system-prompt-file", str(system), "--system-prompt-snapshot", "off",
         # Only OpenFall's tools, which follow OpenFall's permissions, and the search that
         # loads a tool's description when it is needed. All 60 cost 7,000 tokens each time.
-        "--tools", TOOL_SEARCH,
+        # The few for a phone are there from the start, which saves a step.
+        "--tools", "" if task.instructions else TOOL_SEARCH,
         "--strict-mcp-config", "--mcp-config", str(servers),
         "--allowedTools", f"mcp__{SERVER},{TOOL_SEARCH}", "--permission-mode", "dontAsk",
         "--setting-sources", "", "--disable-slash-commands",
@@ -165,6 +172,7 @@ async def _run(
         env={
             **environment(),
             "OPENFALL_TOOLS_TOKEN": token,
+            **({"ENABLE_TOOL_SEARCH": "false"} if task.instructions else {}),
             # An approval card or wait_until can take hours.
             "MCP_TOOL_TIMEOUT": "86400000",
             "CLAUDE_CODE_MCP_TOOL_IDLE_TIMEOUT": "0",
@@ -188,24 +196,9 @@ async def _run(
         if reader.started:
             task.store.start_session(task.conversation, session or new_session)
         if process.returncode is None:
-            await _kill(process)
+            await end_program(process)
     problem = (await errors).decode("utf-8", "replace").strip()
     return reader.answer(problem)
-
-
-async def _kill(process: asyncio.subprocess.Process) -> None:
-    try:
-        if WINDOWS:
-            killer = await asyncio.create_subprocess_exec(
-                "taskkill", "/f", "/t", "/pid", str(process.pid),
-                stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, **no_window(),
-            )
-            await killer.wait()
-        else:
-            os.killpg(process.pid, signal.SIGKILL)
-    except (OSError, ProcessLookupError):
-        pass
-    await process.wait()
 
 
 class _Reader:

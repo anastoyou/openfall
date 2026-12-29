@@ -2,9 +2,11 @@
 
 from __future__ import annotations
 
+import asyncio
 import logging
 import os
 import re
+import signal
 import subprocess
 import sys
 from pathlib import Path
@@ -95,6 +97,23 @@ def no_window() -> dict[str, int]:
     return {"creationflags": subprocess.CREATE_NO_WINDOW} if WINDOWS else {}
 
 
+async def end_program(process: asyncio.subprocess.Process) -> None:
+    """End a program with all that it started. Elsewhere than on Windows, it needs a
+    session of its own."""
+    try:
+        if not WINDOWS:
+            os.killpg(process.pid, signal.SIGKILL)
+        elif process.returncode is None:
+            killer = await asyncio.create_subprocess_exec(
+                "taskkill", "/f", "/t", "/pid", str(process.pid),
+                stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, **no_window(),
+            )
+            await killer.wait()
+    except OSError:
+        pass  # It ended by itself
+    await process.wait()
+
+
 Effort = Literal["low", "medium", "high"]
 
 
@@ -113,9 +132,11 @@ class Settings(BaseModel):
     # How long Claude Code thinks before each step. Less is faster and uses fewer tokens.
     effort: Effort = "low"
     max_steps: int = Field(default=60, ge=1, le=1000)
+    interface: str = "auto"  # The language of the menus. `language` is the spoken one
     language: str = "auto"
     speak_replies: bool = True
     voice: str = "en-US-AvaMultilingualNeural"
+    wake_word: bool = False
     phone_access: bool = False
     keep_on_top: bool = False
     check_updates: bool = True
@@ -177,7 +198,7 @@ def delete_api_key(provider: str) -> None:
 # Language
 
 
-def _system_locale() -> str:
+def system_locale() -> str:
     if WINDOWS:
         import ctypes
 
@@ -204,5 +225,5 @@ def closest_language(name: str) -> str:
 def spoken_languages(settings: Settings) -> list[str]:
     """The user's language, and English because app names are often English."""
     chosen = settings.language
-    main = closest_language(_system_locale() if chosen == "auto" else chosen)
+    main = closest_language(system_locale() if chosen == "auto" else chosen)
     return [main] if main.startswith("en-") else [main, "en-US"]

@@ -1,7 +1,7 @@
 # How OpenFall works
 
 ```
-Interface (web/)            Phone or browser elsewhere (web/phone.*)
+Interface (web/)            Phone or browser elsewhere (web/phone.*, web/worker.js)
     |  this computer only       |  Cloudflare tunnel (tunnel.py)
 server.py ------------------ remote.py
     |
@@ -11,7 +11,8 @@ brain/   an engine runs the task
     |
 core/registry.py ---- core/permissions.py: ask first?
     |
-tools/   62 tools, plus plugins
+tools/   63 tools, plus plugins          handset.py: tools for a phone
+    |    and connections.py: tools of other MCP servers
     |
 desktop/ windows.py, macos.py, linux.py with x11.py
 ```
@@ -24,7 +25,8 @@ desktop/ windows.py, macos.py, linux.py with x11.py
 | `openfall/tools` | What the AI can do. Most tools are the same on every system |
 | `openfall/window` | The app's window. Linux shows it in a browser |
 | `openfall/web` | Interface for the computer and the phone, without a build step |
-| `mobile` | Android app: a QR scanner and a view of the phone page |
+| `mobile` | Android app: the phone page, a floating assistant and control of the phone |
+| `mobile/ios` | iPhone app: the phone page, Siri, Shortcuts and the share menu |
 | `packaging` | Installers |
 | `site` | The project's page |
 
@@ -36,19 +38,61 @@ desktop/ windows.py, macos.py, linux.py with x11.py
 3. Results and errors go back to the AI, which goes on or tries another way.
 4. The task ends with an answer, a stop, or the step limit in Settings.
 
+A message that arrives while a task is running waits in `Service._waiting`, on the computer
+only and until OpenFall closes. The next one starts when a task is done. After a stop or an
+error the rest is held, because it may no longer be what the user wants.
+
+## A task on a phone
+
+The AI and its engine always run on the computer. A phone task differs in three things:
+`handset.py` gives it other tools and instructions, and the permission mode is never less
+than "ask before risky actions".
+
+1. The app says on the connection of the page that it may operate its phone.
+2. A tool sends one action, such as `tap` with a number, to the device that started the task.
+3. `web/assistant.js` passes it to `ControlService.java`, which does it, waits until the
+   screen is quiet, and answers with a numbered list of what is there now.
+
+| `mobile/app` | |
+| --- | --- |
+| `MainActivity` | The page, the QR code and Android's questions for permission |
+| `AssistantService` | The orb and the small window, which shows the same page |
+| `Bridge` | What the page can ask of the app, as `OpenFallApp` |
+| `ControlService`, `ScreenReader` | Doing one action, reading the screen |
+| `Speech`, `WakeWord` | The phone's speech recognition, and Vosk for "Hey OpenFall" |
+
+`mobile/ios` offers the page the same `OpenFallApp`, without what Apple does not allow. An
+iPhone app cannot open the saved page of an old address, so it reads the note of `relay.py`
+itself.
+
+**Credits.** These projects were studied for the assistant. The numbered list of the screen
+follows Mobilerun and mobile-harness by droidrun (MIT). Mobilerun Portal and
+judejulius/jarvis are under the GPL and krinry/Jarvis-android reserves all rights, so nothing
+was copied from them. "Hey OpenFall" uses Vosk (Apache 2.0).
+
 ## Files in a chat
 
 An attached file is copied to `files` in the data folder, and its place is added to the
 message, so every AI can find it. The copy is deleted with its chat. `send_file` shows a file
 in the chat without copying it. A phone saves it from an address that works for two minutes.
 
+## Undo
+
+`move_item` and `delete_item` write down where an item was and where it is now, in the table
+`changes`. `undo_file_change` moves it back, for the AI and for the button. After a task the
+chat shows what it changed. When the user pressed the button, the AI is told with the next
+message, because it would look in the wrong place.
+
+The system does not say where a deleted item is in the trash, except on a Mac. So `_in_trash`
+looks for the note that Windows (`$I...`) and Linux (`.trashinfo`) keep for it.
+
 ## Claude Code as the engine
 
 OpenFall starts the unmodified `claude` program in its documented print mode (`claude -p`),
 with events as JSON lines. It turns off Claude Code's own tools and gives it one MCP server:
 OpenFall's tools, on the local server. Only the search for tools stays on, so a request holds
-the names of the tools and the descriptions of those that are used, not all 60 of them. So every action goes through OpenFall's permissions
-and shows up in the chat.
+the names of the tools and the descriptions of those that are used, not all of them. So every action goes through OpenFall's permissions and
+shows up in the chat.
 
 The address needs a token that is made for each task and passed as an environment variable,
 so it is in no file or command line. Claude Code keeps the conversation as a session. If the
@@ -56,6 +100,20 @@ session is lost, or another engine answered in between, OpenFall sends what was 
 
 Claude Code signs in by itself. Please keep it that way: code that reads, copies or
 forwards its login will not be accepted.
+
+## Other MCP servers
+
+`connections.py` is a small client for servers that the user adds. One kind is a program that
+gets a JSON message per line, the other an address that gets each message as an HTTP request.
+Their tools join the same registry, so approval, the chat and every engine treat them like
+OpenFall's own. Claude Code does not connect to them itself. Otherwise their tools would go
+around OpenFall's permissions.
+
+A server gets no tools or data of OpenFall: it cannot use the AI, list folders or question the
+user. `servers.json` in the data folder has the command or address and the names of the
+secrets. The values are in the password store. When a program stops, the next call starts it
+again. A tool is named after its server, such as `github_create_issue`, and services other than
+Claude Code get at most 128 tools, OpenFall's own first.
 
 ## Other engines
 
@@ -69,6 +127,97 @@ a summary when a chat gets long. The saved chat does not change.
 installation. The Windows installer and the .deb package replace the app themselves. For the
 others, the new version is started once with `finish-update`: it waits until the old one has
 ended, takes its place and opens the app. If that fails, the old files come back.
+
+## Starting with the computer
+
+`autostart.py` adds OpenFall to the system's own list of startup programs, with the option
+`--hidden`. The list is the only place where this choice is kept, because the user can also
+change it outside OpenFall.
+
+| Windows | macOS | Linux |
+| --- | --- | --- |
+| `Run` key of the user in the registry | Launch agent in `~/Library/LaunchAgents` | Desktop entry in `~/.config/autostart` |
+
+An entry that starts another copy of OpenFall is shown as off. Windows and Linux desktops
+mark an entry that the user turned off, and OpenFall respects that. macOS does not tell.
+
+## Remembered devices
+
+A phone gets a token when it scans the code, and `core/devices.py` keeps its fingerprint. But
+every start gives the tunnel a new address, and a browser keeps what it saves for one address
+only. So three more parts bring a device back:
+
+1. `web/worker.js` keeps a copy of the page on the phone. An old tab, bookmark or address in
+   the Android app still opens it when nothing answers there any more.
+2. `relay.py` leaves a note with the new address at ntfy.sh. Each device has its own topic
+   and key, both derived from one secret in the password store.
+3. The page reads the note, sends its token to the new address and gets a code that works
+   once. It opens the new address with that code, so the token is in no address or history.
+
+Old pages stay on phones for a long time. Keep the format of the note, `/api/move` and
+`/api/pair` working for them.
+
+## The small window
+
+Hands-free shows `#flyout`, a small part of the page, above other apps:
+
+- **Windows and macOS:** `window/windows.py` and `window/macos.py` shrink the app's own window
+  and hide it from screenshots. They bring everything back afterwards.
+- **In a browser:** `floatPage` in `web/app.js` moves `#flyout` into a window that the browser
+  keeps above others (Document Picture-in-Picture). Browsers allow it only after a click, so
+  not after "Hey OpenFall". A question then waits in the page, and the small window gets a
+  button that leads there.
+
+On Linux with X11, `window/x11.py` finds the browser's window by its title, and asks the window
+manager to pin it, to bring it to the front, or to move the small one out of the way of a click.
+
+## Languages
+
+The code holds the English texts. Each other language is one file, `web/words-<code>.json`,
+from the English text to the translated one. In the pages:
+
+- `t('Text with {name}', {name})` gives a text of the page, and `loadInterface` translates what
+  is written in the HTML when the page opens.
+- `said(text)` translates a message that Python or the phone app wrote in English. A message
+  with parts that change is found by its pattern, where the parts are called `{1}` and `{2}`.
+  So write such a message as one whole sentence, not in pieces.
+- Text that people or the AI wrote gets `dir="auto"`. The styles use `inline-start` and
+  `inline-end` instead of left and right. The computer's screen on the phone never turns around.
+
+`core/words.py` does the same for the few texts outside the pages, such as the tray menu. The
+Android app keeps its own texts in `res/values-<code>/strings.xml`. What the AI and the MCP
+tools read stays English.
+
+To add a language, copy a `words-*.json` and a `strings.xml`, translate them, and add its name to
+`INTERFACES` in `web/common.js`, and to `FROM_THE_RIGHT` if it is written that way.
+`tests/test_words.py` reads the code and names every text that is missing or no longer used.
+
+## Reading aloud
+
+`web/common.js` reads replies aloud for both pages. Claude Code sends its text while it writes,
+as `partial` events that hold everything written so far. `readAnswer` takes the sentences that
+are complete and were not read yet, and `playSpeech` plays them one after another. While one
+part is played, the next three are loaded, because the voice service can take seconds for a
+sentence. The first sentences are parts of their own, and later short ones are joined. Code is
+left out. The complete text at the end adds only what is missing. Other engines send no `partial` events, so the same code gets the whole
+answer at once.
+
+Stop, a new message and speaking call `stopSpeaking`. It ends the sound at once and ignores the
+rest of that answer. The server also sends `silence` on a stop, so that the button works
+for a reply that another device reads. A message that waited is read after the answer before it,
+unless that one was stopped.
+
+## "Hey OpenFall"
+
+`core/wake.py` keeps the microphone open while nothing else happens, and gives the sound to
+Vosk with a short list of phrases. This costs about 1.5% of one processor core and 130 MB of
+memory. A first match is checked again with the last two seconds, where every word has to be
+certain. With 190 recordings of artificial voices, it heard 40 of 47 calls and mistook 3 of 144
+sentences that were chosen because they sound alike, such as "They opened four hotels".
+
+`Service._wake_up` plays the short sound and tells the page, which knows the open chat and
+starts the usual recording. On Windows the page first opens the small window, unless the user
+is looking at the page already.
 
 ## Controlling apps
 

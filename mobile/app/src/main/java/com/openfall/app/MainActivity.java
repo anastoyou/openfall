@@ -6,7 +6,6 @@ import android.app.DownloadManager;
 import android.content.ActivityNotFoundException;
 import android.content.ClipData;
 import android.content.Intent;
-import android.content.SharedPreferences;
 import android.content.pm.PackageManager;
 import android.content.res.ColorStateList;
 import android.graphics.Color;
@@ -16,6 +15,7 @@ import android.os.Bundle;
 import android.os.Environment;
 import android.os.Handler;
 import android.os.Looper;
+import android.provider.Settings;
 import android.view.Gravity;
 import android.view.View;
 import android.view.ViewGroup;
@@ -38,30 +38,33 @@ import android.widget.Toast;
 import com.google.zxing.integration.android.IntentIntegrator;
 import com.google.zxing.integration.android.IntentResult;
 
+import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.List;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
 /**
  * Scans the QR code that OpenFall shows on the computer, then opens the page that the
- * computer serves through its temporary address. All the work happens on the computer.
+ * computer serves through its temporary address. All the work happens on the computer. When
+ * the address has changed, the page finds the new one and asks for it to be opened.
  */
-public class MainActivity extends Activity {
-    private static final Pattern CODE =
-            Pattern.compile("https://[a-z0-9-]+\\.trycloudflare\\.com/#[A-Za-z0-9_-]{20,100}");
-    private static final String ADDRESS = "address";
+public class MainActivity extends Activity implements Bridge.Host {
     // The second form is for names with letters other than English ones
     private static final Pattern FILE_NAME =
             Pattern.compile("filename=\"([^\"]+)\"|filename\\*=utf-8''([^;]+)",
                     Pattern.CASE_INSENSITIVE);
     private static final int MICROPHONE = 1;
     private static final int FILES = 2;
+    private static final int ASSISTANT = 3;
+    private static final int OVERLAY = 4;
     private static final int RETRIES = 6;
+    static boolean isOpen;  // On the screen now
     private static final int RETRY_MS = 2500;
 
     private final Handler handler = new Handler(Looper.getMainLooper());
-    private SharedPreferences saved;
     private WebView web;
+    private Bridge bridge;
     private LinearLayout start;
     private TextView message;
     private Button scan;
@@ -70,26 +73,27 @@ public class MainActivity extends Activity {
     private int failures;
     private boolean failed;
     private boolean gaveUp;
+    private String shared = "";  // Text from the share menu of another app
     private PermissionRequest waitingForMicrophone;
     private ValueCallback<Uri[]> waitingForFiles;
 
     @Override
     protected void onCreate(Bundle state) {
         super.onCreate(state);
-        saved = getPreferences(MODE_PRIVATE);
         FrameLayout root = new FrameLayout(this);
         root.setBackgroundColor(getColor(R.color.background));
         web = createWeb();
+        bridge = new Bridge(this, web, this);
         start = createStart();
         root.addView(web, new FrameLayout.LayoutParams(-1, -1));
         root.addView(start, new FrameLayout.LayoutParams(-1, -1));
         keepClearOfSystemBars(root);
         setContentView(root);
 
-        String address = saved.getString(ADDRESS, "");
+        takeShared(getIntent());
+        String address = Choices.address(this);
         if (address.isEmpty()) {
-            showStart("On your computer, open OpenFall, choose Phone & remote, then "
-                    + "scan the QR code.", false);
+            showStart(R.string.start, false);
         } else {
             open(address);
         }
@@ -106,7 +110,7 @@ public class MainActivity extends Activity {
         settings.setMediaPlaybackRequiresUserGesture(false);
         settings.setAllowFileAccess(false);
         settings.setAllowContentAccess(false);
-        settings.setUserAgentString(settings.getUserAgentString() + " OpenFallPhone/1.0");
+        settings.setUserAgentString(settings.getUserAgentString() + " OpenFallPhone/1.2");
         view.setWebViewClient(new Pages());
         view.setWebChromeClient(new Questions());
         view.setDownloadListener((url, agent, disposition, type, length) ->
@@ -136,7 +140,7 @@ public class MainActivity extends Activity {
         box.addView(message, wrap(12));
 
         scan = new Button(this);
-        scan.setText("Scan the QR code");
+        scan.setText(R.string.scan);
         scan.setAllCaps(false);
         scan.setTextSize(17);
         scan.setTextColor(0xFF0D1730);
@@ -145,10 +149,10 @@ public class MainActivity extends Activity {
         box.addView(scan, wrap(24));
 
         retry = new Button(this, null, android.R.attr.borderlessButtonStyle);
-        retry.setText("Try again");
+        retry.setText(R.string.retry);
         retry.setAllCaps(false);
         retry.setTextSize(16);
-        retry.setOnClickListener(view -> open(saved.getString(ADDRESS, "")));
+        retry.setOnClickListener(view -> open(Choices.address(this)));
         box.addView(retry, wrap(8));
         return box;
     }
@@ -175,7 +179,7 @@ public class MainActivity extends Activity {
         });
     }
 
-    private void showStart(String text, boolean canRetry) {
+    private void showStart(int text, boolean canRetry) {
         message.setText(text);
         scan.setVisibility(View.VISIBLE);
         retry.setVisibility(canRetry ? View.VISIBLE : View.GONE);
@@ -188,7 +192,7 @@ public class MainActivity extends Activity {
         handler.removeCallbacksAndMessages(null);
         new IntentIntegrator(this)
                 .setDesiredBarcodeFormats(IntentIntegrator.QR_CODE)
-                .setPrompt("Point at the QR code on your computer")
+                .setPrompt(getString(R.string.point))
                 .setBeepEnabled(false)
                 .setOrientationLocked(false)
                 .initiateScan();
@@ -200,15 +204,19 @@ public class MainActivity extends Activity {
             filesChosen(result == RESULT_OK ? data : null);
             return;
         }
+        if (request == OVERLAY) {
+            Choices.set(this, Choices.ASSISTANT, Settings.canDrawOverlays(this));
+            AssistantService.turnOn(this);
+            return;
+        }
         IntentResult code = IntentIntegrator.parseActivityResult(request, result, data);
         if (code == null) {
             super.onActivityResult(request, result, data);
         } else if (code.getContents() != null) {
-            if (CODE.matcher(code.getContents()).matches()) {
+            if (Choices.CODE.matcher(code.getContents()).matches()) {
                 open(code.getContents());
             } else {
-                showStart("That is not an OpenFall QR code. On your computer, open "
-                        + "OpenFall and choose Phone & remote.", false);
+                showStart(R.string.other_code, false);
             }
         } else if (start.getVisibility() == View.VISIBLE && !target.isEmpty()) {
             open(target);  // Nothing was scanned, so go on trying
@@ -219,11 +227,8 @@ public class MainActivity extends Activity {
         failures = 0;
         gaveUp = false;
         target = address;
-        // An address from before stops working when OpenFall is started again
         boolean isNew = address.contains("#");
-        message.setText(isNew ? "Connecting to your computer…"
-                : "Connecting to your computer…\n\nWas OpenFall restarted there? Then choose "
-                        + "Phone & remote on it and scan the new QR code.");
+        message.setText(R.string.connecting);
         scan.setVisibility(isNew ? View.GONE : View.VISIBLE);
         retry.setVisibility(View.GONE);
         start.setVisibility(View.VISIBLE);
@@ -248,17 +253,12 @@ public class MainActivity extends Activity {
             handler.postDelayed(this::load, RETRY_MS);
         } else {
             gaveUp = true;
-            showStart("Your computer did not answer. Check that it is on and OpenFall is "
-                    + "running. If OpenFall was restarted, scan its new QR code.", true);
+            showStart(R.string.no_answer, true);
         }
     }
 
-    private static String origin(Uri uri) {
-        return uri.getScheme() + "://" + uri.getHost() + "/";
-    }
-
     private boolean isComputer(Uri uri) {
-        return !target.isEmpty() && origin(uri).equals(origin(Uri.parse(target)));
+        return Choices.isSame(target, uri);
     }
 
     private class Pages extends WebViewClient {
@@ -268,7 +268,9 @@ public class MainActivity extends Activity {
             if (isComputer(uri)) {
                 return false;
             }
-            if ("openfall".equals(uri.getScheme())) {
+            if (request.isForMainFrame() && Choices.CODE.matcher(uri.toString()).matches()) {
+                open(uri.toString());  // The computer's new address, with a code for this phone
+            } else if ("openfall".equals(uri.getScheme())) {
                 scan();
             } else if ("https".equals(uri.getScheme()) && request.hasGesture()) {
                 try {
@@ -302,10 +304,11 @@ public class MainActivity extends Activity {
                 return;
             }
             // The code after # works only once. The page keeps its own access from here.
-            target = origin(Uri.parse(url));
-            saved.edit().putString(ADDRESS, target).apply();
+            target = Choices.origin(Uri.parse(url));
+            Choices.setAddress(MainActivity.this, target);
             view.clearHistory();
             start.setVisibility(View.GONE);
+            passShared();
         }
     }
 
@@ -350,7 +353,7 @@ public class MainActivity extends Activity {
                     this, Environment.DIRECTORY_DOWNLOADS, name);
         }
         getSystemService(DownloadManager.class).enqueue(request);
-        Toast.makeText(this, "Saving " + name, Toast.LENGTH_SHORT).show();
+        Toast.makeText(this, getString(R.string.saving, name), Toast.LENGTH_SHORT).show();
     }
 
     // What the page asks for: the microphone and files
@@ -390,7 +393,41 @@ public class MainActivity extends Activity {
     }
 
     @Override
+    public void askPermissions() {
+        List<String> missing = new ArrayList<>();
+        if (!Speech.mayListen(this)) {
+            missing.add(Manifest.permission.RECORD_AUDIO);
+        }
+        if (Build.VERSION.SDK_INT >= 33 && checkSelfPermission(
+                Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
+            missing.add(Manifest.permission.POST_NOTIFICATIONS);
+        }
+        if (missing.isEmpty()) {
+            startAssistant();
+        } else {
+            requestPermissions(missing.toArray(new String[0]), ASSISTANT);
+        }
+    }
+
+    private void startAssistant() {
+        if (!Choices.isOn(this, Choices.ASSISTANT)) {
+            return;
+        }
+        if (Settings.canDrawOverlays(this)) {
+            AssistantService.turnOn(this);
+            return;
+        }
+        Toast.makeText(this, R.string.overlay, Toast.LENGTH_LONG).show();
+        startActivityForResult(new Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
+                Uri.parse("package:" + getPackageName())), OVERLAY);
+    }
+
+    @Override
     public void onRequestPermissionsResult(int code, String[] names, int[] results) {
+        if (code == ASSISTANT) {
+            startAssistant();  // Typing works without the microphone
+            return;
+        }
         if (code != MICROPHONE || waitingForMicrophone == null) {
             return;
         }
@@ -402,13 +439,52 @@ public class MainActivity extends Activity {
         waitingForMicrophone = null;
     }
 
+    // From the share menu of another app
+
+    @Override
+    protected void onNewIntent(Intent intent) {
+        super.onNewIntent(intent);
+        takeShared(intent);
+        if (start.getVisibility() != View.VISIBLE) {
+            passShared();
+        }
+    }
+
+    private void takeShared(Intent intent) {
+        String text = Intent.ACTION_SEND.equals(intent.getAction())
+                ? intent.getStringExtra(Intent.EXTRA_TEXT) : null;
+        if (text != null) {
+            shared = text;
+            intent.removeExtra(Intent.EXTRA_TEXT);
+        }
+    }
+
+    private void passShared() {
+        if (!shared.isEmpty()) {
+            bridge.tell(Bridge.event("shared", "text", shared));
+            shared = "";
+        }
+    }
+
     // Life cycle
+
+    @Override
+    protected void onPause() {
+        isOpen = false;
+        super.onPause();
+    }
 
     @Override
     protected void onResume() {
         super.onResume();
+        isOpen = true;
         if (gaveUp) {
-            open(saved.getString(ADDRESS, ""));  // The computer may be reachable again
+            open(Choices.address(this));  // The computer may be reachable again
+        } else if (!target.contains("#") && !Choices.address(this).equals(target)) {
+            open(Choices.address(this));  // The small window has found the new address
+        }
+        if (Choices.isOn(this, Choices.ASSISTANT)) {
+            AssistantService.turnOn(this);
         }
     }
 
@@ -420,6 +496,7 @@ public class MainActivity extends Activity {
     @Override
     protected void onDestroy() {
         handler.removeCallbacksAndMessages(null);
+        bridge.release();
         web.destroy();
         super.onDestroy();
     }

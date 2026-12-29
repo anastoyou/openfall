@@ -6,6 +6,7 @@ with the token from the environment, and one JSON event per line.
 
 import json
 import os
+import re
 import sys
 import time
 import urllib.request
@@ -23,10 +24,12 @@ def emit(**event):
     print(json.dumps(event, ensure_ascii=False), flush=True)
 
 
-def say(text, index=0):
-    delta = {"type": "text_delta", "text": text}
-    event = {"type": "content_block_delta", "index": index, "delta": delta}
-    emit(type="stream_event", event=event)
+def say(text, index=0, parts=None):
+    for part in parts or [text]:
+        delta = {"type": "text_delta", "text": part}
+        event = {"type": "content_block_delta", "index": index, "delta": delta}
+        emit(type="stream_event", event=event)
+        time.sleep(0.1 if parts else 0)
     emit(type="assistant", message={"content": [{"type": "text", "text": text}]})
 
 
@@ -76,9 +79,12 @@ def main():
         with urllib.request.urlopen(request, timeout=30) as response:
             text = response.read().decode("utf-8")
         data = [line[5:] for line in text.splitlines() if line.startswith("data:")]
-        return json.loads(data[0] if data else text)["result"]
+        reply = json.loads(data[0] if data else text)
+        if "error" in reply:
+            return {"content": [{"type": "text", "text": reply["error"]["message"]}]}
+        return reply["result"]
 
-    def use(name, number, **arguments):
+    def use(name, number, /, **arguments):
         identifier = f"toolu_{number}"
         block = {"type": "tool_use", "id": identifier, "input": arguments,
                  "name": f"mcp__openfall__{name}"}
@@ -92,6 +98,25 @@ def main():
     if "hang" in prompt:
         say("Waiting…")
         time.sleep(60)
+    if "on my phone" in prompt:
+        # Each line is a tool and its arguments, and the answers are the reply.
+        names = [tool["name"] for tool in ask("tools/list")["tools"]]
+        answers = ["tools: " + " ".join(names)]
+        calls = [line for line in prompt.splitlines() if line.startswith("phone_")]
+        for number, line in enumerate(calls, 2):
+            name, _, arguments = line.partition(" ")
+            result = use(name, number, **json.loads(arguments or "{}"))
+            answers.append("+".join(item["type"] for item in result["content"]) + ": "
+                           + result["content"][0]["text"])
+        say("\n".join(answers))
+        finish("\n".join(answers))
+        return
+    if "slowly" in prompt:
+        sentences = [f"This is sentence number {number}." for number in range(1, 6)]
+        text = " ".join(sentences)
+        say(text, parts=re.findall(r"\S+\s*", text))
+        finish(text)
+        return
     if "permission" in prompt or "picture" in prompt:
         ask("initialize", protocolVersion="2025-06-18")
         names = [tool["name"] for tool in ask("tools/list")["tools"]]

@@ -42,6 +42,7 @@ class ToolResult:
     content: Any
     image_png: bytes | None = None
     file: str = ""  # The full path of a file to show in the chat
+    change: int = 0  # The number of a change to a file, which can be undone
 
     def text(self) -> str:
         """What the AI model and the interface see."""
@@ -55,16 +56,18 @@ class ToolResult:
 
 def simplify_schema(schema: dict[str, Any]) -> dict[str, Any]:
     """Drop keywords that cost tokens without helping, and that some services reject."""
+    if not isinstance(schema, dict):
+        return schema  # Such as true, for anything
     result: dict[str, Any] = {}
     for key, value in schema.items():
-        if key in ("title", "additionalProperties"):
+        if key in ("title", "additionalProperties", "$schema", "$id", "$comment"):
             continue
-        if key == "properties":
-            # Keys in here are argument names, so all of them are kept.
+        if key in ("properties", "$defs", "definitions") and isinstance(value, dict):
+            # Keys in here are names, so all of them are kept.
             value = {name: simplify_schema(item) for name, item in value.items()}
         elif isinstance(value, dict) and key != "default":
             value = simplify_schema(value)
-        elif key in ("anyOf", "allOf", "oneOf"):
+        elif key in ("anyOf", "allOf", "oneOf") and isinstance(value, list):
             value = [simplify_schema(item) for item in value]
         result[key] = value
     return result
@@ -75,9 +78,11 @@ class Tool:
     name: str
     description: str
     function: Callable[..., Any]
-    arguments: type[BaseModel]
     risk: RiskRule
     timeout: float
+    arguments: type[BaseModel] | None = None
+    schema: dict[str, Any] | None = None  # Instead, when a connected server checks them
+    source: str = ""  # The name of that server
 
     def risk_for(self, arguments: dict[str, Any]) -> Risk:
         return self.risk(arguments) if callable(self.risk) else self.risk
@@ -87,7 +92,13 @@ class Tool:
         return self.risk == Risk.SAFE
 
     def parameters(self) -> dict[str, Any]:
-        return simplify_schema(self.arguments.model_json_schema())
+        return self.schema or simplify_schema(self.arguments.model_json_schema())
+
+    def read(self, arguments: dict[str, Any]) -> dict[str, Any]:
+        if self.arguments is None:
+            return arguments
+        parsed = self.arguments.model_validate(arguments)
+        return {key: getattr(parsed, key) for key in self.arguments.model_fields}
 
 
 def tool(*, risk: RiskRule = Risk.SAFE, timeout: float = 60) -> Callable:
@@ -163,7 +174,9 @@ class ToolRegistry:
         return [self._tools[name] for name in self.names]
 
     def add(self, function: Callable) -> None:
-        item: Tool = function.__openfall_tool__
+        self.add_tool(function.__openfall_tool__)
+
+    def add_tool(self, item: Tool) -> None:
         if item.name in self._tools:
             raise ValueError(f"A tool named {item.name} already exists")
         self._tools[item.name] = item
@@ -215,14 +228,13 @@ class ToolRegistry:
         if item is None:
             return ToolResult(False, f"Unknown tool: {name}")
         try:
-            parsed = item.arguments.model_validate(arguments)
+            values = item.read(arguments)
         except ValidationError as exc:
             problems = "; ".join(
                 f"{'.'.join(map(str, error['loc']))}: {error['msg']}"
                 for error in exc.errors()
             )
             return ToolResult(False, f"Invalid arguments: {problems}")
-        values = {key: getattr(parsed, key) for key in item.arguments.model_fields}
 
         try:
             risk = item.risk_for(values)

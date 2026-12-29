@@ -1,0 +1,30 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="channel">तैरता सहायक</string>
+    <string name="assistant">OpenFall सहायक</string>
+    <string name="working">OpenFall काम कर रहा है</string>
+    <string name="ready">OpenFall तैयार है</string>
+    <string name="working_hint">Android कुछ जगहों पर गोले को छिपा देता है। आप काम यहाँ से भी रोक सकते हैं।</string>
+    <string name="wake_hint">“Hey OpenFall” कहें, या गोले पर टैप करें।</string>
+    <string name="ready_hint">बोलने या लिखने के लिए गोले पर टैप करें।</string>
+    <string name="stop">रोकें</string>
+    <string name="stop_task">काम रोकें</string>
+    <string name="turn_off">बंद करें</string>
+    <string name="asking">आपके जवाब का इंतज़ार है</string>
+    <string name="connect_first">पहले OpenFall को अपने कंप्यूटर से जोड़ें। ऐप खोलें और QR कोड स्कैन करें।</string>
+    <string name="connecting">आपके कंप्यूटर से जुड़ रहा है…</string>
+    <string name="no_answer_popup">आपके कंप्यूटर ने जवाब नहीं दिया। देखें कि वह चालू है और OpenFall चल रहा है, फिर यह विंडो दोबारा खोलें।</string>
+    <string name="no_answer">आपके कंप्यूटर ने जवाब नहीं दिया। देखें कि वह चालू है और OpenFall चल रहा है। अगर OpenFall दोबारा शुरू हुआ है, तो उसका नया QR कोड स्कैन करें।</string>
+    <string name="start">अपने कंप्यूटर पर OpenFall खोलें, “फ़ोन और रिमोट” चुनें, फिर QR कोड स्कैन करें।</string>
+    <string name="other_code">यह OpenFall का QR कोड नहीं है। अपने कंप्यूटर पर OpenFall खोलें और “फ़ोन और रिमोट” चुनें।</string>
+    <string name="scan">QR कोड स्कैन करें</string>
+    <string name="retry">फिर कोशिश करें</string>
+    <string name="point">कैमरा अपने कंप्यूटर के QR कोड की ओर करें</string>
+    <string name="saving">%s सहेजा जा रहा है</string>
+    <string name="overlay">OpenFall चुनें और उसे दूसरे ऐप के ऊपर दिखने की अनुमति दें, फिर वापस आएँ।</string>
+    <string name="control_on">OpenFall चुनें और उसे चालू करें।</string>
+    <string name="control_off">OpenFall चुनें और उसे बंद करें।</string>
+    <string name="control_label">OpenFall: इस फ़ोन को चलाना</string>
+    <string name="control_summary">आपके कंप्यूटर का AI आपके लिए यह फ़ोन चला सकता है</string>
+    <string name="control_description">जब आप OpenFall को “इस फ़ोन” के लिए कोई काम देते हैं, तो वह स्क्रीन पढ़ता है और आपके लिए टैप, स्क्रॉल और टाइप करता है।\n\nतब स्क्रीन की सामग्री आपके कंप्यूटर और उसके AI को जाती है। यह सिर्फ़ ऐसे काम के दौरान होता है। जिन ऐप को आप निजी चुनते हैं वे छोड़ दिए जाते हैं, पासवर्ड के खाने कभी पढ़े या भरे नहीं जाते, और कुछ भेजने, ख़रीदने या मिटाने से पहले OpenFall आपसे पूछता है।\n\nआप गोले के पास “रोकें” से काम कभी भी रोक सकते हैं।</string>
+</resources>

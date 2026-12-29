@@ -19,8 +19,10 @@ import pywintypes
 import win32api
 import win32clipboard
 import win32con
+import win32file
 import win32gui
 import win32process
+import win32security
 
 from ..core.registry import ToolError
 from .base import MEDIA_KEYS, Box, Control, Desktop, Window
@@ -91,6 +93,22 @@ def _is_cloaked(handle: int) -> bool:
     return bool(value.value)
 
 
+def _recycle_bins(path: Path) -> list[Path]:
+    """This user's Recycle Bin on the drive of a file. Drives without users have one bin."""
+    token = win32security.OpenProcessToken(
+        win32api.GetCurrentProcess(), win32con.TOKEN_QUERY
+    )
+    user = win32security.GetTokenInformation(token, win32security.TokenUser)[0]
+    folder = Path(win32file.GetVolumePathName(str(path)), "$Recycle.Bin")
+    return [folder / win32security.ConvertSidToStringSid(user), folder]
+
+
+def _original_path(note: bytes) -> str:
+    """What a $I file of the Recycle Bin says. Windows 10 writes the length first."""
+    name = note[28:] if note[:1] == b"\2" else note[24:]
+    return name.decode("utf-16-le", errors="replace").split("\0")[0]
+
+
 def _key_code(name: str) -> int:
     if name in KEYS:
         return KEYS[name]
@@ -144,6 +162,26 @@ class WindowsDesktop(Desktop):
     def reveal(self, path: Path) -> None:
         # A file name on Windows cannot contain a quotation mark.
         subprocess.Popen(f'explorer.exe /select,"{path}"')
+
+    def _in_trash(self, path: Path, since: float) -> Path | None:
+        found: list[tuple[float, Path]] = []
+        for folder in _recycle_bins(path.parent):
+            for note in folder.glob("$I*"):
+                try:
+                    when = note.stat().st_mtime
+                    if when < since:
+                        continue
+                    original = _original_path(note.read_bytes())
+                except OSError:
+                    continue
+                # The item itself has the same name, with $R instead of $I.
+                item = folder / ("$R" + note.name[2:])
+                if original.casefold() == str(path).casefold() and item.exists():
+                    found.append((when, item))
+        return max(found)[1] if found else None
+
+    def trash_note(self, place: Path) -> Path | None:
+        return place.with_name("$I" + place.name[2:])
 
     def folders(self) -> dict[str, str]:
         from win32com.shell import shell, shellcon

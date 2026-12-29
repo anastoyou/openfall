@@ -24,6 +24,7 @@ from openfall.core.registry import (
     simplify_schema,
     tool,
 )
+from openfall.handset import Handset
 
 SIGNATURE = {"google": {"thought_signature": "abc123"}}
 
@@ -124,6 +125,7 @@ def agent(service, tmp_path, monkeypatch):
 
 def run(agent, text="go", gate=None, chat=None):
     chat = chat or agent.store.new_conversation(text)
+    agent.prepare()
     return chat, asyncio.run(agent.run(chat, text, gate or PermissionGate()))
 
 
@@ -176,7 +178,8 @@ def test_every_tool_is_described_in_plain_words():
     registry.load_package("openfall.tools")
     script = resource("web", "common.js").read_text(encoding="utf-8")
     table = script.split("const ACTIONS = {")[1].split("\n};")[0]
-    assert sorted(re.findall(r"^  (\w+): ", table, re.MULTILINE)) == registry.names
+    known = sorted({*registry.names, *Handset().registry.names})
+    assert sorted(re.findall(r"^  (\w+): ", table, re.MULTILINE)) == known
     registry.close()
 
 

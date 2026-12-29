@@ -1,0 +1,30 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="channel">പൊങ്ങിക്കിടക്കുന്ന സഹായി</string>
+    <string name="assistant">OpenFall സഹായി</string>
+    <string name="working">OpenFall പ്രവർത്തിക്കുന്നു</string>
+    <string name="ready">OpenFall തയ്യാർ</string>
+    <string name="working_hint">ചിലയിടങ്ങളിൽ Android ഗോളം മറയ്ക്കും. ജോലി ഇവിടെ നിന്നും നിർത്താം.</string>
+    <string name="wake_hint">“Hey OpenFall” എന്ന് പറയുക, അല്ലെങ്കിൽ ഗോളത്തിൽ ടാപ്പ് ചെയ്യുക.</string>
+    <string name="ready_hint">സംസാരിക്കാനോ എഴുതാനോ ഗോളത്തിൽ ടാപ്പ് ചെയ്യുക.</string>
+    <string name="stop">നിർത്തുക</string>
+    <string name="stop_task">ജോലി നിർത്തുക</string>
+    <string name="turn_off">ഓഫാക്കുക</string>
+    <string name="asking">നിങ്ങളുടെ മറുപടി വേണം</string>
+    <string name="connect_first">ആദ്യം OpenFall നിങ്ങളുടെ കമ്പ്യൂട്ടറുമായി ബന്ധിപ്പിക്കുക. ആപ്പ് തുറന്ന് QR കോഡ് സ്കാൻ ചെയ്യുക.</string>
+    <string name="connecting">നിങ്ങളുടെ കമ്പ്യൂട്ടറുമായി ബന്ധിപ്പിക്കുന്നു…</string>
+    <string name="no_answer_popup">നിങ്ങളുടെ കമ്പ്യൂട്ടർ മറുപടി നൽകിയില്ല. അത് ഓണാണെന്നും OpenFall പ്രവർത്തിക്കുന്നുണ്ടെന്നും നോക്കി ഈ വിൻഡോ വീണ്ടും തുറക്കുക.</string>
+    <string name="no_answer">നിങ്ങളുടെ കമ്പ്യൂട്ടർ മറുപടി നൽകിയില്ല. അത് ഓണാണെന്നും OpenFall പ്രവർത്തിക്കുന്നുണ്ടെന്നും നോക്കുക. OpenFall വീണ്ടും തുടങ്ങിയെങ്കിൽ, അതിന്റെ പുതിയ QR കോഡ് സ്കാൻ ചെയ്യുക.</string>
+    <string name="start">നിങ്ങളുടെ കമ്പ്യൂട്ടറിൽ OpenFall തുറന്ന്, “ഫോണും റിമോട്ടും” തിരഞ്ഞെടുത്ത്, QR കോഡ് സ്കാൻ ചെയ്യുക.</string>
+    <string name="other_code">ഇത് OpenFall-ന്റെ QR കോഡല്ല. നിങ്ങളുടെ കമ്പ്യൂട്ടറിൽ OpenFall തുറന്ന് “ഫോണും റിമോട്ടും” തിരഞ്ഞെടുക്കുക.</string>
+    <string name="scan">QR കോഡ് സ്കാൻ ചെയ്യുക</string>
+    <string name="retry">വീണ്ടും ശ്രമിക്കുക</string>
+    <string name="point">ക്യാമറ കമ്പ്യൂട്ടറിലെ QR കോഡിലേക്ക് പിടിക്കുക</string>
+    <string name="saving">%s സേവ് ചെയ്യുന്നു</string>
+    <string name="overlay">OpenFall തിരഞ്ഞെടുത്ത് മറ്റ് ആപ്പുകൾക്ക് മുകളിൽ കാണിക്കാൻ അനുവദിച്ച ശേഷം മടങ്ങി വരിക.</string>
+    <string name="control_on">OpenFall തിരഞ്ഞെടുത്ത് ഓണാക്കുക.</string>
+    <string name="control_off">OpenFall തിരഞ്ഞെടുത്ത് ഓഫാക്കുക.</string>
+    <string name="control_label">OpenFall: ഈ ഫോൺ നിയന്ത്രിക്കുക</string>
+    <string name="control_summary">കമ്പ്യൂട്ടറിലെ AI-ക്ക് നിങ്ങൾക്കുവേണ്ടി ഈ ഫോൺ ഉപയോഗിക്കാം</string>
+    <string name="control_description">“ഈ ഫോണിനായി” നിങ്ങൾ OpenFall-ന് ഒരു ജോലി നൽകുമ്പോൾ, അത് സ്ക്രീൻ വായിച്ച് നിങ്ങൾക്കുവേണ്ടി ടാപ്പ് ചെയ്യുകയും സ്ക്രോൾ ചെയ്യുകയും എഴുതുകയും ചെയ്യും.\n\nഅപ്പോൾ സ്ക്രീനിലുള്ളത് നിങ്ങളുടെ കമ്പ്യൂട്ടറിലേക്കും അത് ഉപയോഗിക്കുന്ന AI-യിലേക്കും പോകും. അത്തരം ജോലിക്കിടയിൽ മാത്രമാണ് ഇത്. നിങ്ങൾ സ്വകാര്യമായി അടയാളപ്പെടുത്തിയ ആപ്പുകൾ ഒഴിവാക്കും, പാസ്‌വേഡ് കള്ളികൾ ഒരിക്കലും വായിക്കുകയോ പൂരിപ്പിക്കുകയോ ഇല്ല, എന്തെങ്കിലും അയയ്ക്കുകയോ വാങ്ങുകയോ മായ്ക്കുകയോ ചെയ്യും മുമ്പ് OpenFall ചോദിക്കും.\n\nഗോളത്തിനടുത്തുള്ള “നിർത്തുക” കൊണ്ട് ജോലി എപ്പോൾ വേണമെങ്കിലും നിർത്താം.</string>
+</resources>

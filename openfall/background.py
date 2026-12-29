@@ -20,4 +20,4 @@ def start(*arguments: str) -> subprocess.Popen:
 
 
 if __name__ == "__main__":
-    start("-m", "openfall")
+    start("-P", "-m", "openfall", *sys.argv[1:])

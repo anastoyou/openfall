@@ -140,7 +140,7 @@ def test_keys_are_found_in_the_environment(monkeypatch):
      ("en-KW", ["en-US"]), ("en_GB.UTF-8", ["en-GB"]), ("C", ["en-US"]), ("", ["en-US"])],
 )
 def test_speech_follows_the_system_language(monkeypatch, system, expected):
-    monkeypatch.setattr(config, "_system_locale", lambda: system)
+    monkeypatch.setattr(config, "system_locale", lambda: system)
     assert config.spoken_languages(config.Settings()) == expected
     assert config.spoken_languages(config.Settings(language="fr-FR")) == ["fr-FR", "en-US"]
 

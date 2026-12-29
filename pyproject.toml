@@ -36,6 +36,7 @@ dependencies = [
     "sounddevice",
     "SpeechRecognition",
     "uvicorn",
+    "vosk==0.3.44",  # The newest version with files for every system
     "websockets",
     "pywebview; sys_platform != 'linux'",
     # Windows

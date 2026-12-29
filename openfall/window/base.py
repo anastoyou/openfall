@@ -11,13 +11,20 @@ class NoWindow:
 
     can_float = False
     can_pin = False
+    flyout = False  # Is it the small window now?
     send: Callable[[dict[str, Any]], None] = staticmethod(lambda event: None)
+    has_page: Callable[[], bool] = staticmethod(lambda: False)  # Is the interface open?
 
-    def run(self, new_url: Callable[[], str], debug: bool) -> None:
-        """Show the interface and wait until the user quits."""
+    def run(
+        self, new_url: Callable[[], str], debug: bool, hidden: bool = False
+    ) -> None:
+        """Show the interface, unless hidden, and wait until the user quits."""
 
     def show(self) -> None:
         pass
+
+    def opened(self) -> None:
+        """Told when the interface has opened."""
 
     def quit(self) -> None:
         pass

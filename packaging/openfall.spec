@@ -2,7 +2,7 @@
 import sys
 from pathlib import Path
 
-from PyInstaller.utils.hooks import collect_submodules
+from PyInstaller.utils.hooks import collect_dynamic_libs, collect_submodules
 
 ROOT = Path(SPECPATH).parent
 WINDOWS, MACOS = sys.platform == "win32", sys.platform == "darwin"
@@ -31,8 +31,11 @@ analysis = Analysis(
         (str(ROOT / "LICENSE"), "."),
         (str(ROOT / "build" / "THIRD-PARTY-LICENSES.txt"), "."),
     ],
-    # cloudflared, and on Linux the sound library
-    binaries=[(str(file), "openfall/bin") for file in (ROOT / "openfall" / "bin").iterdir()],
+    # cloudflared, and on Linux the sound library. Vosk is for "Hey OpenFall".
+    binaries=[
+        *((str(file), "openfall/bin") for file in (ROOT / "openfall" / "bin").iterdir()),
+        *collect_dynamic_libs("vosk", search_patterns=["*.dll", "*.dyld", "*.so"]),
+    ],
     hiddenimports=collect_submodules("openfall", filter=wanted),
     excludes=["tkinter", "matplotlib", "numpy", "pytest", "IPython"],
 )

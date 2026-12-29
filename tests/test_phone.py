@@ -3,6 +3,7 @@
 import asyncio
 import io
 import json
+import socket
 import sys
 import urllib.error
 import urllib.request
@@ -58,7 +59,8 @@ def phone(server):  # noqa: F811
     link = server.service.remote
     on_loop(server, link.start(tunnel=False))
     yield Phone(server.service, link.port)
-    on_loop(server, link.stop())
+    if not server.loop.is_closed():  # Some tests close it
+        on_loop(server, link.stop())
 
 
 def pair(phone):
@@ -66,7 +68,21 @@ def pair(phone):
     status, data = phone.ask("POST", "/api/pair", {"code": code})
     assert status == 200
     phone.token = json.loads(data)["token"]
+    phone.find = json.loads(data)["find"]
     return code
+
+
+def test_a_connection_before_the_server_is_ready_waits(server):  # noqa: F811
+    link = server.service.remote
+
+    async def start_and_connect():
+        await link.start(tunnel=False)
+        with socket.socket() as early:  # Nothing else ran on the loop yet
+            early.settimeout(1)
+            early.connect(("127.0.0.1", link.port))
+
+    on_loop(server, start_and_connect())
+    on_loop(server, link.stop())
 
 
 def test_strangers_are_refused(phone, server):  # noqa: F811
@@ -91,6 +107,7 @@ def test_desktop_only_features_are_not_on_the_phone_port(phone):
     pair(phone)
     for path in ("/api/settings", "/api/keys/openai", "/api/phone", "/api/memories"):
         assert phone.ask("GET", path)[0] == 404
+    assert phone.ask("PUT", "/api/autostart", {"on": True})[0] == 404
     assert phone.ask("GET", "/web/..%2Fremote.py")[0] == 404
     assert phone.ask("GET", "/web/app.js")[0] == 404
 
@@ -105,7 +122,7 @@ def test_a_code_works_once_and_access_can_be_withdrawn(phone, server):  # noqa: 
     with phone.events() as socket:
         wait_for(socket, "status")
         assert server.service.remote.state()["connected"] == 1
-        assert request(server, "POST", "/api/phone/disconnect")[0] == 200
+        assert request(server, "DELETE", "/api/phone/devices")[0] == 200
         with pytest.raises(ConnectionClosed):
             while True:
                 socket.recv(timeout=5)
@@ -220,7 +237,7 @@ def test_unchanged_screen_is_not_sent_again(screen):
     assert phone_module.capture_screen(99, "")[1].startswith(f"{count}-")
 
 
-def test_qr_holds_the_address_and_changes_after_use(phone):
+def test_qr_holds_the_address_and_changes_after_use(phone, server):  # noqa: F811
     link = phone.service.remote
     assert link.state()["qr"] == []
     link.address = "https://some-words.trycloudflare.com"
@@ -230,7 +247,7 @@ def test_qr_holds_the_address_and_changes_after_use(phone):
     pair(phone)
     assert link.state()["qr"] != first
     with pytest.raises(HTTPException):
-        link.pair("")
+        on_loop(server, link.pair(""))
 
 
 def test_tunnel_output_is_understood():

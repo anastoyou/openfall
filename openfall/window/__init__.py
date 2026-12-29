@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import sys
 
+from ..core.registry import ToolError
 from .base import NoWindow
 
 
@@ -18,6 +19,16 @@ def create(in_browser: bool = False) -> NoWindow:
         return MacWindow()
     from .browser import BrowserWindow
 
+    if sys.platform.startswith("linux"):
+        from ..desktop.linux import is_wayland
+
+        if not is_wayland():
+            from .x11 import X11Window
+
+            try:
+                return X11Window()
+            except ToolError:
+                pass  # No desktop, so the page is opened from another computer
     return BrowserWindow()
 
 

@@ -17,9 +17,12 @@ class BrowserWindow(NoWindow):
         self._finished = threading.Event()
         self._new_url: Callable[[], str] | None = None
 
-    def run(self, new_url: Callable[[], str], debug: bool) -> None:
+    def run(
+        self, new_url: Callable[[], str], debug: bool, hidden: bool = False
+    ) -> None:
         self._new_url = new_url
-        self.show()
+        if not hidden:
+            self._open()
         print("OpenFall is running. Press Ctrl+C here to quit.", flush=True)
         try:
             while not self._finished.wait(1):
@@ -28,6 +31,9 @@ class BrowserWindow(NoWindow):
             pass
 
     def show(self) -> None:
+        self._open()
+
+    def _open(self) -> None:
         if self._new_url is None:
             return
         url = self._new_url()  # It works once, so nobody can reuse it later

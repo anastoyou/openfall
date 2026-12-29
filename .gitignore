@@ -10,6 +10,10 @@ dist/
 openfall/bin/
 mobile/.gradle/
 mobile/local.properties
+# Made by XcodeGen from mobile/ios/project.yml
+mobile/ios/*.xcodeproj/
+mobile/ios/*.entitlements
+mobile/ios/*/Info.plist
 *.jks
 *.keystore
 .env

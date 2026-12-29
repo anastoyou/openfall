@@ -57,10 +57,11 @@ class Task:
 
     def __init__(
         self, agent: Agent, conversation: int, text: str, gate: PermissionGate,
-        emit: Emit, note: str,
+        emit: Emit, note: str, registry: ToolRegistry | None = None, instructions: str = "",
     ) -> None:
         self.agent = agent
-        self.registry = agent.registry
+        self.registry = registry or agent.registry
+        self.instructions = instructions  # For a phone. Empty means this computer
         self.store = agent.store
         self.settings = agent.settings
         self.conversation = conversation
@@ -101,6 +102,8 @@ class Task:
                 {"type": "tool_end", "ok": result.ok, "summary": summary, **event}
             )
         self.save({"role": "tool", "tool_call_id": identifier, "content": result.text()})
+        if result.change:
+            self.store.link_change(result.change, self.conversation, identifier)
         if result.ok and result.file:
             row = self.store.add_file(
                 secrets.token_urlsafe(12), Path(result.file), self.conversation, identifier
@@ -168,10 +171,22 @@ class Agent:
     def stopping(self) -> bool:
         return self.stop_signal.is_set()
 
+    def prepare(self) -> None:
+        """Before a task. A stop that comes after this stops it, even before it runs."""
+        self.stop_signal = asyncio.Event()
+        self._stop_registry(False)
+
     def stop(self) -> None:
         """Emergency stop: abandon the current step and start no others."""
-        self.registry.stop_event.set()
+        self._stop_registry(True)
         self.stop_signal.set()
+
+    def _stop_registry(self, on: bool) -> None:
+        for registry in {self.registry, self.task.registry if self.task else self.registry}:
+            if on:
+                registry.stop_event.set()
+            else:
+                registry.stop_event.clear()
 
     async def run(
         self,
@@ -180,14 +195,19 @@ class Agent:
         gate: PermissionGate,
         emit: Emit = _ignore,
         note: str = "",
+        registry: ToolRegistry | None = None,
+        instructions: str = "",
     ) -> str:
+        """The other tools and instructions are for a task that works on a phone."""
         from . import api, claude_code, engines, free
 
         if self.busy:
             raise AgentError("Another task is still running.")
-        self.stop_signal = asyncio.Event()
-        self.registry.stop_event.clear()
-        self.task = task = Task(self, conversation, text, gate, emit, note)
+        self.task = task = Task(
+            self, conversation, text, gate, emit, note, registry, instructions
+        )
+        if not self.stopping:
+            task.registry.stop_event.clear()  # The tools of a phone keep their own
         engine = None
         try:
             await emit({"type": "thinking"})

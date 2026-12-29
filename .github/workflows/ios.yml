@@ -1,0 +1,38 @@
+# Checks that the iPhone app builds. It is apart from build.yml, so that a problem here never
+# holds up a release. The result has no signature, so it needs a tool that signs it with your
+# own Apple account before an iPhone takes it. See CONTRIBUTING.md.
+name: iPhone app
+
+on:
+  push:
+    branches: [main]
+    paths: ["mobile/ios/**", ".github/workflows/ios.yml"]
+  pull_request:
+    paths: ["mobile/ios/**", ".github/workflows/ios.yml"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: macos-15
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+      - run: brew install xcodegen
+      - name: Build
+        run: |
+          export OPENFALL_VERSION="$(sed -n 's/^__version__ = "\(.*\)"$/\1/p' openfall/__init__.py)"
+          xcodegen --spec mobile/ios/project.yml
+          xcodebuild -project mobile/ios/OpenFall.xcodeproj -scheme OpenFall \
+            -configuration Release -destination generic/platform=iOS \
+            -derivedDataPath build CODE_SIGNING_ALLOWED=NO build
+          mkdir Payload
+          cp -R build/Build/Products/Release-iphoneos/OpenFall.app Payload/
+          zip -qry OpenFall-ios-unsigned.ipa Payload
+      - uses: actions/upload-artifact@v7
+        with:
+          name: ios-unsigned
+          path: OpenFall-ios-unsigned.ipa
+          compression-level: 0

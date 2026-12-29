@@ -37,7 +37,7 @@ def test_mcp_over_stdio(tmp_path):
     assert sorted(replies) == [1, 2, 3, 4, 5, 6], done.stderr
     assert replies[1]["result"]["protocolVersion"] == "2025-06-18"
     tools = {tool["name"]: tool for tool in replies[2]["result"]["tools"]}
-    assert len(tools) == 61
+    assert len(tools) == 63
     assert tools["list_windows"]["annotations"]["readOnlyHint"]
     assert not tools["delete_item"]["annotations"]["readOnlyHint"]
     assert tools["type_text"]["inputSchema"]["required"] == ["window", "text"]

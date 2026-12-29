@@ -16,6 +16,7 @@ from collections import deque
 from collections.abc import Iterator
 from pathlib import Path
 from typing import Any
+from urllib.parse import unquote
 
 import psutil
 
@@ -42,6 +43,15 @@ def is_wayland() -> bool:
     return bool(os.environ.get("WAYLAND_DISPLAY")) and (
         os.environ.get("XDG_SESSION_TYPE") != "x11"
     )
+
+
+def _trashes(path: Path) -> Iterator[tuple[Path, Path]]:
+    """The folders that can be the trash of a file, and what paths in them start from."""
+    data = Path(os.environ.get("XDG_DATA_HOME") or Path.home() / ".local/share")
+    yield data / "Trash", data
+    for parent in path.parents:  # Other drives have their own
+        yield parent / f".Trash-{os.getuid()}", parent
+        yield parent / ".Trash" / str(os.getuid()), parent
 
 
 class _Accessibility:
@@ -157,6 +167,26 @@ class LinuxDesktop(Desktop):
         self._frames: dict[int, tuple[str, str]] = {}  # Only used on Wayland
 
     # Apps, files and commands
+
+    def _in_trash(self, path: Path, since: float) -> Path | None:
+        found: list[tuple[float, Path]] = []
+        for trash, start in _trashes(path):
+            for note in (trash / "info").glob("*.trashinfo"):
+                try:
+                    when = note.stat().st_mtime
+                    if when < since:
+                        continue
+                    lines = note.read_text(encoding="utf-8", errors="replace").splitlines()
+                except OSError:
+                    continue
+                name = next((line[5:] for line in lines if line.startswith("Path=")), "")
+                item = trash / "files" / note.name.removesuffix(".trashinfo")
+                if start / unquote(name) == path and os.path.lexists(item):
+                    found.append((when, item))
+        return max(found)[1] if found else None
+
+    def trash_note(self, place: Path) -> Path | None:
+        return place.parent.parent / "info" / (place.name + ".trashinfo")
 
     def apps(self) -> dict[str, str]:
         roots = os.environ.get("XDG_DATA_DIRS") or "/usr/local/share:/usr/share"

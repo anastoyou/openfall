@@ -5,12 +5,14 @@ from __future__ import annotations
 import json
 import re
 import sqlite3
+import unicodedata
 from collections.abc import Iterator
 from contextlib import contextmanager
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
+from .attachments import split_files
 from .config import data_dir
 
 SCHEMA = """
@@ -32,8 +34,34 @@ CREATE TABLE IF NOT EXISTS files (
     id TEXT PRIMARY KEY,
     conversation INTEGER REFERENCES conversations(id) ON DELETE CASCADE,
     call TEXT NOT NULL, name TEXT NOT NULL, path TEXT NOT NULL, size INTEGER NOT NULL);
+CREATE TABLE IF NOT EXISTS changes (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    conversation INTEGER REFERENCES conversations(id) ON DELETE CASCADE,
+    call TEXT NOT NULL DEFAULT '', kind TEXT NOT NULL, before TEXT NOT NULL,
+    now TEXT NOT NULL, created TEXT NOT NULL, undone INTEGER NOT NULL DEFAULT 0);
 CREATE INDEX IF NOT EXISTS messages_by_conversation ON messages(conversation, id);
 """
+MAX_CHANGES = 1000
+
+
+def _words(text: str) -> list[str]:
+    # Split on spaces and punctuation only: \w would break the vowel signs of Indian
+    # languages.
+    return [word for word in re.split(r"[\s.,;:!?\"'()]+", _plain(text)) if word]
+
+
+def _plain(text: str) -> str:
+    """The same letters look the same, however they were typed."""
+    return unicodedata.normalize("NFKC", text).casefold()
+
+
+def _around(text: str, word: str, length: int = 90) -> str:
+    """The part of a text with this word, for the list of results."""
+    text = " ".join(text.split())
+    start = max(0, _plain(text).find(word) - length // 3)
+    part = text[start : start + length].strip()
+    before, after = "…" if start else "", "…" if start + length < len(text) else ""
+    return before + part + after
 
 
 def _now() -> str:
@@ -83,12 +111,10 @@ class MemoryStore:
             rows = [
                 dict(row) for row in db.execute("SELECT * FROM memories ORDER BY id DESC")
             ]
-        # Split on spaces and punctuation only: \\w would break the vowel signs of
-        # Indian languages.
-        words = [w for w in re.split(r"[\s.,;:!?\"'()]+", search.casefold()) if w]
+        words = _words(search)
         if words:
             scored = [
-                (sum(word in row["text"].casefold() for word in words), row)
+                (sum(word in _plain(row["text"]) for word in words), row)
                 for row in rows
             ]
             scored.sort(key=lambda pair: -pair[0])
@@ -111,6 +137,33 @@ class MemoryStore:
         with self._connect() as db:
             rows = db.execute("SELECT * FROM conversations ORDER BY updated DESC, id DESC")
             return [dict(row) for row in rows]
+
+    def search(self, text: str, limit: int = 50) -> list[dict[str, Any]]:
+        """Chats with all these words in the title or in one message, newest first.
+
+        What tools returned is left out, because it is long and nobody wrote it.
+        """
+        words = _words(text)
+        if not words:
+            return []
+        found: dict[int, str] = {}
+        with self._connect() as db:
+            rows = db.execute(
+                "SELECT conversation, json_extract(data, '$.content') AS content "
+                "FROM messages WHERE json_extract(data, '$.role') IN ('user', 'assistant') "
+                "ORDER BY id"
+            )
+            for row in rows:
+                said, files = split_files(row["content"] or "")
+                said = " ".join([said, *(re.split(r"[\\/]", path)[-1] for path in files)])
+                plain = _plain(said)
+                if all(word in plain for word in words):
+                    found[row["conversation"]] = _around(said, words[0])
+        return [
+            {**chat, "found": found.get(chat["id"], "")}
+            for chat in self.conversations()
+            if chat["id"] in found or all(word in _plain(chat["title"]) for word in words)
+        ][:limit]
 
     def add_message(self, conversation: int, message: dict[str, Any]) -> None:
         with self._connect() as db:
@@ -163,6 +216,38 @@ class MemoryStore:
     def forget_file(self, identifier: str) -> None:
         with self._connect() as db:
             db.execute("DELETE FROM files WHERE id = ?", (identifier,))
+
+    # Files that were moved or deleted, so that this can be undone
+
+    def add_change(self, kind: str, before: Path, now: Path | None) -> int:
+        """The kind is "moved" or "deleted", and now is where the file is after it."""
+        with self._connect() as db:
+            identifier = db.execute(
+                "INSERT INTO changes (kind, before, now, created) VALUES (?, ?, ?, ?)",
+                (kind, str(before), str(now or ""), _now()),
+            ).lastrowid
+            db.execute("DELETE FROM changes WHERE id <= ?", (identifier - MAX_CHANGES,))
+        return identifier
+
+    def link_change(self, identifier: int, conversation: int, call: str) -> None:
+        with self._connect() as db:
+            db.execute(
+                "UPDATE changes SET conversation = ?, call = ? WHERE id = ?",
+                (conversation, call, identifier),
+            )
+
+    def changes(self, conversation: int | None = None) -> list[dict[str, Any]]:
+        """Newest first, of one chat or of all."""
+        with self._connect() as db:
+            rows = db.execute(
+                "SELECT * FROM changes WHERE ?1 IS NULL OR conversation = ?1 "
+                "ORDER BY id DESC", (conversation,),
+            )
+            return [dict(row) for row in rows]
+
+    def mark_undone(self, identifier: int) -> None:
+        with self._connect() as db:
+            db.execute("UPDATE changes SET undone = 1 WHERE id = ?", (identifier,))
 
     def checkpoint(self, conversation: int) -> tuple[str, int]:
         """The summary of the oldest messages, and how many messages it covers."""

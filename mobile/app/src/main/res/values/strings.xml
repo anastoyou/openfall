@@ -1,0 +1,30 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="channel">Floating assistant</string>
+    <string name="assistant">OpenFall assistant</string>
+    <string name="working">OpenFall is working</string>
+    <string name="ready">OpenFall is ready</string>
+    <string name="working_hint">Android hides the orb in some places. You can also stop the task here.</string>
+    <string name="wake_hint">Say “Hey OpenFall”, or tap the orb.</string>
+    <string name="ready_hint">Tap the orb to talk or type.</string>
+    <string name="stop">Stop</string>
+    <string name="stop_task">Stop the task</string>
+    <string name="turn_off">Turn off</string>
+    <string name="asking">Needs your answer</string>
+    <string name="connect_first">First connect OpenFall to your computer. Open the app and scan the QR code.</string>
+    <string name="connecting">Connecting to your computer…</string>
+    <string name="no_answer_popup">Your computer did not answer. Check that it is on and OpenFall is running, then open this window again.</string>
+    <string name="no_answer">Your computer did not answer. Check that it is on and OpenFall is running. If OpenFall was restarted, scan its new QR code.</string>
+    <string name="start">On your computer, open OpenFall, choose Phone &amp; remote, then scan the QR code.</string>
+    <string name="other_code">That is not an OpenFall QR code. On your computer, open OpenFall and choose Phone &amp; remote.</string>
+    <string name="scan">Scan the QR code</string>
+    <string name="retry">Try again</string>
+    <string name="point">Point at the QR code on your computer</string>
+    <string name="saving">Saving %s</string>
+    <string name="overlay">Choose OpenFall and allow it to show over other apps, then come back.</string>
+    <string name="control_on">Choose OpenFall and turn it on.</string>
+    <string name="control_off">Choose OpenFall and turn it off.</string>
+    <string name="control_label">OpenFall: control this phone</string>
+    <string name="control_summary">Lets the AI on your computer use this phone for you</string>
+    <string name="control_description">When you give OpenFall a task for “This phone”, it reads what is on the screen and taps, scrolls and types for you.\n\nWhat is on the screen then goes to your computer and to the AI that it uses. This happens only during such a task. Apps that you mark as private are left out, password fields are never read or filled, and OpenFall asks you before it sends, buys or deletes something.\n\nYou can stop a task at any time with Stop next to the orb.</string>
+</resources>

@@ -36,6 +36,7 @@ def main() -> None:
     ).stdout
     print(report)
     assert "[ok] Tunnel: included, cloudflared version" in report
+    assert "[ok] Wake word" in report
     process = subprocess.Popen(
         [program, "mcp"], env=env, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
         encoding="utf-8",
@@ -64,7 +65,7 @@ def main() -> None:
     ask("initialize", protocolVersion="2025-06-18")
     tools = ask("tools/list")["tools"]
     print(len(tools), "tools")
-    assert len(tools) == 61
+    assert len(tools) == 63
     use("system_info")
     use("run_command", command="echo hello")
     windows = use("list_windows")[0]["text"]

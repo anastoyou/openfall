@@ -1,0 +1,30 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="channel">المساعد العائم</string>
+    <string name="assistant">مساعد OpenFall</string>
+    <string name="working">‏OpenFall يعمل</string>
+    <string name="ready">‏OpenFall جاهز</string>
+    <string name="working_hint">يُخفي أندرويد الكرة في بعض الأماكن. يمكنك أيضًا إيقاف المهمة من هنا.</string>
+    <string name="wake_hint">قل “Hey OpenFall”، أو انقر على الكرة.</string>
+    <string name="ready_hint">انقر على الكرة للتحدث أو الكتابة.</string>
+    <string name="stop">إيقاف</string>
+    <string name="stop_task">إيقاف المهمة</string>
+    <string name="turn_off">إيقاف التشغيل</string>
+    <string name="asking">ينتظر جوابك</string>
+    <string name="connect_first">اربط OpenFall بجهاز الكمبيوتر أولًا. افتح التطبيق وامسح رمز QR.</string>
+    <string name="connecting">جارٍ الاتصال بجهاز الكمبيوتر…</string>
+    <string name="no_answer_popup">لم يُجب جهاز الكمبيوتر. تأكد من أنه مشغّل وأن OpenFall يعمل عليه، ثم افتح هذه النافذة من جديد.</string>
+    <string name="no_answer">لم يُجب جهاز الكمبيوتر. تأكد من أنه مشغّل وأن OpenFall يعمل عليه. إذا أُعيد تشغيل OpenFall، فامسح رمز QR الجديد.</string>
+    <string name="start">على الكمبيوتر، افتح OpenFall واختر «الهاتف والتحكم عن بُعد»، ثم امسح رمز QR.</string>
+    <string name="other_code">هذا ليس رمز QR من OpenFall. على الكمبيوتر، افتح OpenFall واختر «الهاتف والتحكم عن بُعد».</string>
+    <string name="scan">مسح رمز QR</string>
+    <string name="retry">حاول مرة أخرى</string>
+    <string name="point">وجّه الكاميرا إلى رمز QR على الكمبيوتر</string>
+    <string name="saving">جارٍ حفظ %s</string>
+    <string name="overlay">اختر OpenFall واسمح له بالظهور فوق التطبيقات الأخرى، ثم عد إلى هنا.</string>
+    <string name="control_on">اختر OpenFall وشغّله.</string>
+    <string name="control_off">اختر OpenFall وأوقفه.</string>
+    <string name="control_label">‏OpenFall: التحكم في هذا الهاتف</string>
+    <string name="control_summary">يتيح للذكاء الاصطناعي على الكمبيوتر استخدام هذا الهاتف بدلًا منك</string>
+    <string name="control_description">عندما تعطي OpenFall مهمة لـ«هذا الهاتف»، يقرأ ما على الشاشة وينقر ويمرر ويكتب بدلًا منك.\n\nعندها ينتقل ما على الشاشة إلى جهاز الكمبيوتر وإلى الذكاء الاصطناعي الذي يستخدمه. يحدث ذلك فقط أثناء مثل هذه المهمة. تُستثنى التطبيقات التي تحددها كخاصة، ولا تُقرأ حقول كلمات المرور ولا تُملأ أبدًا، ويسألك OpenFall قبل أن يرسل أو يشتري أو يحذف شيئًا.\n\nيمكنك إيقاف المهمة في أي وقت بزر الإيقاف بجانب الكرة.</string>
+</resources>

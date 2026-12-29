@@ -151,6 +151,18 @@ class MacDesktop(Desktop):
     def reveal(self, path: Path) -> None:
         self.program("open", "-R", str(path))
 
+    def trash(self, path: Path) -> Path | None:
+        """As in send2trash, but this also tells where the item is in the Trash."""
+        from Foundation import NSURL, NSFileManager
+
+        manager = NSFileManager.defaultManager()
+        done, place, error = manager.trashItemAtURL_resultingItemURL_error_(
+            NSURL.fileURLWithPath_(str(path)), None, None
+        )
+        if not done:
+            raise ToolError(str(error.localizedDescription()))
+        return Path(place.path()) if place else None
+
     def folders(self) -> dict[str, str]:
         result = super().folders()
         result["Videos"] = str(Path.home() / "Movies")

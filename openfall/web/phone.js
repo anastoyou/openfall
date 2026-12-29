@@ -2,6 +2,7 @@
 
 const $ = id => document.getElementById(id);
 let token = localStorage.getItem('token') || '';
+let find = JSON.parse(localStorage.getItem('find'));  // Where the computer leaves its address
 let conversation = null;
 let busy = false;
 let connected = false;
@@ -10,13 +11,17 @@ let speakReplies = localStorage.getItem('speak') === 'yes';
 
 // Connection
 
+const REMOVED = 'This device was removed on the computer. To use it again, scan the code there.';
 function askToPair(text) {
   token = '';
+  find = null;
   localStorage.removeItem('token');
+  localStorage.removeItem('find');
+  tellApp();
   showPairing(text);
 }
 function showPairing(text) {
-  $('pairing-text').textContent = text || 'Open OpenFall on the computer, choose Phone & remote, and scan the code.';
+  $('pairing-text').textContent = said(text) || t('Open OpenFall on the computer, choose Phone & remote, and scan the code.');
   $('scan').hidden = !navigator.userAgent.includes('OpenFallPhone');
   $('pairing').hidden = false;
 }
@@ -31,11 +36,11 @@ async function api(method, path, body) {
     method,
     headers: {'X-OpenFall-Token': token, 'Content-Type': isData ? 'audio/wav' : 'application/json'},
     body: body === undefined || isData ? body : JSON.stringify(body),
-  }).catch(() => { throw new Error('The computer did not answer.'); });
+  }).catch(() => { throw new Error(t('The computer did not answer.')); });
   if (response.ok) return response;
   const data = await response.json().catch(() => ({}));
-  const text = typeof data.detail === 'string' ? data.detail
-    : PROBLEMS[response.status] || 'The computer did not answer. Try again.';
+  const text = typeof data.detail === 'string' ? said(data.detail)
+    : t(PROBLEMS[response.status] ?? 'The computer did not answer. Try again.');
   if (response.status === 401) askToPair(text);
   throw Object.assign(new Error(text), {status: response.status});
 }
@@ -59,16 +64,86 @@ const withSpinner = (button, action) => attempt(async event => {
   try { await action(event); } finally { button.classList.remove('loading'); }
 });
 
-// OpenFall gets a new address at every start. A page from before can never reach it again,
-// so it offers to scan the new code, and goes on trying in case only the network was away.
+// OpenFall gets a new address at every start, and leaves an encrypted note about it at a
+// public service. See relay.py. Without a note, the page goes on trying and offers to scan.
+const RELAY = 'https://ntfy.sh';
+const ADDRESS = /^https:\/\/[a-z0-9-]+\.trycloudflare\.com$/;
+const FIND_MS = 3000;
+const FIND_AGAIN_MS = 10000;
 const LOST_MS = 15000;
+let findTimer;
 let lostTimer;
 function expectComputer() {
+  clearTimeout(findTimer);
   clearTimeout(lostTimer);
+  findTimer = setTimeout(findComputer, FIND_MS);
   lostTimer = setTimeout(() => {
     if (connected || !token || document.hidden) return;
-    showPairing('Your computer does not answer. If OpenFall was restarted there, choose Phone & remote on it and scan the new code. Otherwise this page connects again by itself.');
+    showPairing(find
+      ? t('Your computer does not answer. Check that it is on and OpenFall is running. After a restart it can take ten minutes or more. This page connects by itself.')
+      : t('Your computer does not answer. If OpenFall was restarted there, choose Phone & remote on it and scan the new code. Otherwise this page connects again by itself.'));
   }, LOST_MS);
+}
+
+async function readNote(text) {
+  const [nonceEnd, signLength, block] = [16, 32, 32];
+  const data = Uint8Array.from(atob(text), letter => letter.charCodeAt(0));
+  const bytes = Uint8Array.from(find.key.match(/../g), pair => parseInt(pair, 16));
+  const key = await crypto.subtle.importKey('raw', bytes, {name: 'HMAC', hash: 'SHA-256'}, false, ['sign', 'verify']);
+  const mix = (word, ...parts) => new Blob([word, ...parts]).arrayBuffer();
+  const hidden = data.slice(0, -signLength);
+  if (!await crypto.subtle.verify('HMAC', key, data.slice(-signLength), await mix('sign', hidden))) return null;
+  const note = hidden.slice(nonceEnd);
+  for (let start = 0; start < note.length; start += block) {
+    const number = Uint8Array.of(start / block);
+    const stream = new Uint8Array(await crypto.subtle.sign('HMAC', key, await mix('stream', hidden.slice(0, nonceEnd), number)));
+    for (let i = start; i < Math.min(start + block, note.length); i++) note[i] ^= stream[i - start];
+  }
+  return JSON.parse(new TextDecoder().decode(note));
+}
+
+async function newAddress() {
+  const response = await fetch(`${RELAY}/${find.topic}/json?poll=1&since=latest`);
+  if (!response.ok) return '';
+  const lines = (await response.text()).split('\n').filter(Boolean).map(line => JSON.parse(line));
+  const last = lines.filter(line => line.event === 'message').at(-1);
+  const address = last && (await readNote(last.message))?.address;
+  return ADDRESS.test(address) ? address : '';
+}
+
+// A browser keeps what is saved for one address only, so the choices go along.
+const CHOICES = ['speak', 'language', 'interface'];
+const myChoices = () => CHOICES.map(name => [name, localStorage.getItem(name)])
+  .filter(([, value]) => value).map(pair => '&' + pair.map(encodeURIComponent).join('=')).join('');
+function keepChoices(pairs) {
+  for (const pair of pairs) {
+    const [name, value] = pair.split('=').map(decodeURIComponent);
+    if (CHOICES.includes(name) && /^[\w-]{1,20}$/.test(value)) localStorage.setItem(name, value);
+  }
+}
+
+// The new address gives a code for this device, and its page is opened with that code
+async function moveTo(address) {
+  const response = await fetch(address + '/api/move', {method: 'POST', body: token});
+  if (response.status === 401) askToPair(REMOVED);
+  if (!response.ok) return;
+  const {code} = await response.json();
+  await caches.open('page').then(cache => cache.put('/moved', new Response('yes'))).catch(() => {});
+  location.replace(`${address}/#${code}${myChoices()}`);
+}
+
+let finding = false;
+async function findComputer() {
+  if (finding) return;
+  finding = true;
+  while (!connected && find && !document.hidden) {
+    try {
+      const address = await newAddress();
+      if (address && address !== location.origin) await moveTo(address);
+    } catch { /* No network, or the computer is not there yet */ }
+    await new Promise(resolve => setTimeout(resolve, FIND_AGAIN_MS));
+  }
+  finding = false;
 }
 
 let socket = null;
@@ -82,7 +157,7 @@ function connect() {
     if (connected) expectComputer();
     connected = false;
     updateStatus();
-    if (event.code === 4001) askToPair('This phone was disconnected. Scan the code on the computer again.');
+    if (event.code === 4001) askToPair(REMOVED);
     else setTimeout(connect, 2000);
   };
 }
@@ -107,8 +182,9 @@ function show(item) {
   if (trackWork(item)) return;
   if (item.type === 'user') { append(userMessage(item)); return; }
   if (item.type === 'file') { append(sentFile(item)); return; }
+  if (item.type === 'changes') { append(changesCard(item)); return; }
   const message = make('div', 'message ' + item.type);
-  addFormatted(message, item.text);
+  addFormatted(message, said(item.text));
   append(message);
   offerNext(item);
 }
@@ -141,9 +217,10 @@ function newChat() {
     const mark = make('img', 'mark');
     mark.src = '/web/icon.png';
     mark.alt = '';
-    welcome(mark, make('strong', '', 'What should your computer do?'), make('p', '', 'Type, or hold the microphone and speak.'));
+    welcome(mark, make('strong', '', target === 'phone' ? t('What should this phone do?') : t('What should your computer do?')),
+      make('p', '', about.speech ? t('Type, or tap the microphone and speak.') : t('Type, or hold the microphone and speak.')));
   } else {
-    welcome(make('i', 'spinner'), make('p', '', 'Connecting to your computer…'));
+    welcome(make('i', 'spinner'), make('p', '', t('Connecting to your computer…')));
   }
   showChats();
   showDots();
@@ -155,22 +232,24 @@ let chats = null;  // Not known yet
 shownSource = 'phone';
 function dayOf(time) {
   const ago = Math.round((new Date().setHours(0, 0, 0, 0) - new Date(time).setHours(0, 0, 0, 0)) / 864e5);
-  return ago < 1 ? 'Today' : ago === 1 ? 'Yesterday' : ago <= 7 ? 'Last 7 days' : 'Older';
+  return ago < 1 ? t('Today') : ago === 1 ? t('Yesterday') : ago <= 7 ? t('Last 7 days') : t('Older');
 }
 function showChats() {
-  const current = chats?.find(chat => chat.id === conversation);
-  $('title').textContent = !$('screen').hidden ? 'Your computer' : conversation === null ? 'New chat' : current?.title ?? 'Chat';
+  const current = [...chats ?? [], ...found ?? []].find(chat => chat.id === conversation);
+  $('title').textContent = !$('screen').hidden ? t('Your computer') : conversation === null ? t('New chat') : current?.title ?? t('Chat');
   if (!chats) return;
   const list = [];
   let day = '';
   $('sources').replaceChildren(sourceTabs(chats, showChats));
-  for (const chat of chats.filter(item => item.source === shownSource)) {
+  $('sources').hidden = Boolean(found);
+  for (const chat of found ?? chats.filter(item => item.source === shownSource)) {
     if (dayOf(chat.updated) !== day) {
       day = dayOf(chat.updated);
       list.push(make('h2', '', day));
     }
     const row = make('button', 'row');
-    row.append(make('span', '', chat.title));
+    row.append(ownDirection(make('span', '', chat.title)));
+    if (chat.found) row.firstChild.append(make('small', '', chat.found));
     if (chat.id === conversation) row.setAttribute('aria-current', 'true');
     if (chat.id === running) row.append(make('i', 'spinner'));
     row.onclick = attempt(async () => {
@@ -179,7 +258,7 @@ function showChats() {
     });
     list.push(row);
   }
-  $('chats').replaceChildren(...(list.length ? list : [make('p', '', shownSource === 'phone' ? 'Chats that you start on a phone will be here.' : 'Chats that you start on the computer will be here.')]));
+  $('chats').replaceChildren(...(list.length ? list : [make('p', '', found ? t('Nothing found.') : shownSource === 'phone' ? t('Chats that you start on a phone will be here.') : t('Chats that you start on the computer will be here.'))]));
 }
 function closeDrawer() {
   $('drawer').close();
@@ -188,6 +267,7 @@ function closeDrawer() {
 
 async function refreshChats() {
   chats = (await getJson('GET', 'state')).conversations;
+  await lookAgain();
   showChats();
 }
 $('menu').onclick = async () => {
@@ -213,9 +293,14 @@ $('speed').onchange = attempt(async () => {
     throw error;
   }
 });
+$('interface').onchange = () => {
+  localStorage.setItem('interface', $('interface').value);
+  location.reload();
+};
 $('close-drawer').onclick = () => $('drawer').close();
 $('drawer').onclick = event => {  // Beside the list
-  if (event.target === $('drawer') && event.clientX > $('drawer').getBoundingClientRect().right) $('drawer').close();
+  const {left, right} = $('drawer').getBoundingClientRect();
+  if (event.target === $('drawer') && (event.clientX < left || event.clientX > right)) $('drawer').close();
 };
 for (const button of document.querySelectorAll('.new-chat')) {
   button.onclick = () => {
@@ -228,11 +313,11 @@ for (const button of document.querySelectorAll('.new-chat')) {
 async function openChat(id, quiet = false) {
   const turn = ++opening;
   conversation = id;
-  shownSource = chats?.find(chat => chat.id === id)?.source ?? shownSource;
+  shownSource = [...chats ?? [], ...found ?? []].find(chat => chat.id === id)?.source ?? shownSource;
   if (!quiet) {
     const lines = make('div', 'placeholder');
     lines.setAttribute('role', 'status');
-    lines.setAttribute('aria-label', 'Loading the chat');
+    lines.setAttribute('aria-label', t('Loading the chat'));
     for (let count = 0; count < 6; count++) lines.append(make('i', 'skeleton'));
     $('messages').replaceChildren(lines);
     work = null;
@@ -244,9 +329,9 @@ async function openChat(id, quiet = false) {
     items = await getJson('GET', 'conversations/' + id);
   } catch (error) {
     if (turn === opening && !quiet) {
-      const again = make('button', 'button', 'Try again');
+      const again = make('button', 'button', t('Try again'));
       again.onclick = attempt(() => openChat(id));
-      welcome(make('p', '', 'This chat could not be opened.'), again);
+      welcome(make('p', '', t('This chat could not be opened.')), again);
     }
     throw error;
   }
@@ -254,6 +339,7 @@ async function openChat(id, quiet = false) {
   $('messages').replaceChildren();
   replay(items, busy && (running === null || running === id));
   $('messages').scrollTop = $('messages').scrollHeight;
+  if (!quiet) showMatch();
   showDots();
 }
 
@@ -261,11 +347,9 @@ function showApproval(event) {
   if (document.querySelector(`[data-approval="${event.id}"]`)) return;
   const card = make('div', 'approval');
   card.dataset.approval = event.id;
-  card.append(make('strong', '', 'Allow this?'));
-  card.append(make('p', '', `${toolLabel(event.tool)}: ${event.description}`));
-  if (Object.keys(event.arguments).length) card.append(make('pre', '', JSON.stringify(event.arguments, null, 2)));
+  card.append(make('strong', '', t('Allow this?')), ...approvalDetails(event));
   const actions = make('div', 'actions');
-  for (const [label, sign, approved] of [['Don’t allow', 'close', false], ['Allow once', 'check', true]]) {
+  for (const [label, sign, approved] of [[t('Don’t allow'), 'close', false], [t('Allow once'), 'check', true]]) {
     const button = make('button', approved ? 'button primary' : 'button');
     button.append(icon(sign), make('span', '', label));
     button.onclick = withSpinner(button, () => api('POST', 'approval', {id: event.id, approved}));
@@ -287,33 +371,47 @@ function showDots() {
 
 function updateStatus(text) {
   showDots();
-  $('status').textContent = !connected ? 'Connecting…'
-    : $('approvals').childElementCount ? 'Waiting for you'
-    : recorder ? 'Listening…' : text || (busy ? 'Working…' : 'Connected');
+  $('status').textContent = !connected ? t('Connecting…')
+    : $('approvals').childElementCount ? t('Waiting for you')
+    : recorder || listening ? t('Listening…') : text || (busy ? t('Working…') : t('Connected'));
   $('status').classList.toggle('wait', !connected || busy);
   $('show-chat').classList.toggle('alert', $('approvals').childElementCount > 0);
-  $('stop').hidden = !busy;
   if (!busy) $('stop').classList.remove('loading');
-  $('send').hidden = busy;
-  $('mic').disabled = (busy || !connected) && recorder === null;
+  showSend();
+  showState($('approvals').childElementCount ? 'asking' : listening ? 'listening' : busy ? 'working' : speech ? 'speaking' : 'idle',
+    busy ? currentStep() : speech ? answer : '');
+  $('mic').hidden = busy && recorder === null;
+  $('mic').disabled = !connected && recorder === null;
   $('mic').classList.toggle('loading', writing);
-  $('mic').classList.toggle('listening', recorder !== null);
+  $('mic').classList.toggle('listening', recorder !== null || listening);
 }
 
-let mine = false;  // Whether this phone asked for the running task
+const askedHere = new Set();  // Chats with a message from this page, which reads the answers aloud
+let onPhone = false;  // Whether it operates the phone
 const handlers = {
   async status(event) {
     connected = true;
+    offerControl();
     $('pairing').hidden = true;
     busy = event.busy;
     $('approvals').replaceChildren();
     event.approvals.forEach(showApproval);
+    showQueue(event.queue);
+    if (!busy) endSpeech();  // The end may have been missed
     if (conversation === null) newChat();
     else await openChat(conversation, true);
     await refreshChats();
     await refreshSpeed();
   },
-  approval: showApproval,
+  queue(event) { showQueue(event.items); },
+  undone(event) { markUndone(event.changes); },
+  silence() { silence(); },
+  notice(event) { if (event.all) notice(said(event.text)); },  // Others are only for the computer
+  do(event) { app?.act(JSON.stringify(event)); },
+  approval(event) {
+    showApproval(event);
+    openWindow();
+  },
   approval_done(event) { document.querySelector(`[data-approval="${event.id}"]`)?.remove(); },
   async user(event) {
     busy = true;
@@ -321,14 +419,16 @@ const handlers = {
     lastRequest = {text: event.text, files: event.files.map(file => file.id)};
     filesWereSent(event.files);
     startedAt = Date.now();
-    mine = Boolean(event.from_phone);
-    if (conversation === null && event.from_phone) {  // A new chat on the computer stays there
+    onPhone = Boolean(event.on_phone);
+    // A new chat on the computer stays there, and a message that waited has its own chat
+    if (conversation === null && event.from_phone && !event.queued) {
       conversation = event.conversation;
       $('messages').replaceChildren();
     }
     await refreshChats();
   },
   idle() {
+    if (onPhone) openWindow();  // It made room while the phone was used
     busy = false;
     running = null;
     finishWork('Ended');
@@ -337,28 +437,42 @@ const handlers = {
   speed(event) { $('speed').value = event.effort; },
 };
 
+// The app and its small window are two pages, and either may have asked.
+function openWindow() {
+  if (popup && localStorage.getItem('asked') === String(running)) app.open();
+}
+
 function receive(event) {
   const work = handlers[event.type]?.(event);
   work?.catch?.(error => notice(error.message));
   if (event.conversation !== undefined && event.conversation === conversation) {
     showPartial(event.type === 'partial' ? event.text : '');
-    if (['user', 'progress', 'reply', 'error', 'file'].includes(event.type)) show(event);
+    if (['user', 'progress', 'reply', 'error', 'file', 'changes'].includes(event.type)) show(event);
     if (event.type === 'tool_start') addStep(event);
     if (event.type === 'tool_end') {
       const step = [...document.querySelectorAll('.step.running')].find(item => item.dataset.call === event.id);
       if (step) finishStep(step, event);
     }
-    if (event.type === 'reply' && mine && speakReplies) attempt(() => speak(event.text))();
+    if (event.type === 'user') expectAnswer();
+    if (askedHere.has(event.conversation) && (speakReplies || spoken)) readAnswer(event);
+    if (event.type === 'reply') answer = said(event.text);
+    if (event.type === 'idle') afterAnswer();
   }
-  updateStatus(event.type === 'thinking' ? 'Thinking…' : '');
+  updateStatus(event.type === 'thinking' ? t('Thinking…') : '');
 }
 
-async function ask(text, files = [], note = '') {
-  if (busy) return;
+async function ask(text, files = [], note = '', heard = {}) {
   stopSpeaking();
-  $('dots').hidden = false;
+  if (!busy) $('dots').hidden = false;
   try {
-    await api('POST', 'chat', {text, conversation, note, files});
+    const sent = await getJson('POST', 'chat', {text, conversation, note, files, heard, on: target});
+    askedHere.add(sent.conversation);
+    localStorage.setItem('asked', sent.conversation);
+    filesWereSent(files.map(id => ({id})));
+    if (sent.queued && conversation === null) {
+      await refreshChats();
+      await openChat(sent.conversation);
+    }
   } catch (error) {
     showDots();
     throw error;
@@ -367,10 +481,11 @@ async function ask(text, files = [], note = '') {
 
 const sendMessage = withSpinner($('send'), async () => {
   const text = $('input').value.trim();
-  if (!(text || attached.length) || busy) return;
-  if (isCopying()) throw new Error('Wait until the files are copied.');
+  if (!(text || attached.length)) return;
+  if (isCopying()) throw new Error(t('Wait until the files are copied.'));
   // What the speech service also heard goes along, unless the words were edited
   const note = heard?.text === text ? heard.note : '';
+  spoken = false;
   await ask(text, attached.map(file => file.id), note);
   heard = null;
   $('input').value = '';
@@ -389,10 +504,8 @@ const fileAction = {
     save.remove();
   },
 };
-function attachedChanged() {
-  $('send').disabled = isCopying() || !($('input').value.trim() || attached.length);
-}
 prepareAttaching();
+prepareSearch(showChats);
 $('composer').onsubmit = event => {
   event.preventDefault();
   sendMessage();
@@ -400,9 +513,11 @@ $('composer').onsubmit = event => {
 $('input').oninput = () => {
   $('input').style.height = '';
   $('input').style.height = $('input').scrollHeight + 'px';
-  attachedChanged();
+  showSend();
 };
 $('stop').onclick = attempt(async () => {
+  silence();
+  if (!busy) return;
   $('stop').classList.add('loading');  // Until the task has ended
   try {
     await api('POST', 'stop');
@@ -414,19 +529,8 @@ $('stop').onclick = attempt(async () => {
 
 // Voice
 
-const player = new Audio();
-function stopSpeaking() {
-  player.pause();
-  if (player.src) URL.revokeObjectURL(player.src);
-  player.removeAttribute('src');
-}
-async function speak(text) {
-  const sound = await (await api('POST', 'speak', {text})).blob();
-  stopSpeaking();
-  if (!sound.size) return;
-  player.src = URL.createObjectURL(sound);
-  await player.play();
-}
+let answer = '';  // The last one, for the small window
+const loadSpeech = text => api('POST', 'speak', {text, language}).then(response => response.blob());
 function showSpeakReplies() { $('speak-replies').setAttribute('aria-checked', speakReplies); }
 $('speak-replies').onclick = () => {
   speakReplies = !speakReplies;
@@ -463,13 +567,13 @@ function wavFile(chunks) {
 
 async function startRecording() {
   stopSpeaking();
-  if (!navigator.mediaDevices) throw new Error('This phone does not allow the microphone here.');
+  if (!navigator.mediaDevices) throw new Error(t('This phone does not allow the microphone here.'));
   const stream = await navigator.mediaDevices.getUserMedia({audio: {echoCancellation: true, noiseSuppression: true}})
-    .catch(() => { throw new Error('Allow the microphone in the phone’s settings.'); });
+    .catch(() => { throw new Error(t('Allow the microphone in the phone’s settings.')); });
   const stop = () => stream.getTracks().forEach(track => track.stop());
   if (!holding) {  // Let go before the microphone was ready
     stop();
-    notice('Hold the button while you speak.');
+    notice(t('Hold the button while you speak.'));
     return;
   }
   const context = new AudioContext({sampleRate: RATE});
@@ -485,7 +589,7 @@ async function startRecording() {
   source.connect(node);
   node.connect(context.destination);
   navigator.vibrate?.(30);
-  updateStatus('Listening… release when done');
+  updateStatus(t('Listening… release when done'));
 }
 
 // The words go into the message box. Nothing is sent until Send is pressed.
@@ -498,12 +602,12 @@ async function finishRecording() {
   current.close();
   if (current.chunks.length * 4096 / RATE < 0.6) {
     updateStatus();
-    notice('Hold the button while you speak.');
+    notice(t('Hold the button while you speak.'));
     return;
   }
   writing = true;
-  updateStatus('Understanding your speech…');
-  $('input').placeholder = 'Writing what you said…';
+  updateStatus(t('Understanding your speech…'));
+  $('input').placeholder = t('Writing what you said…');
   try {
     const {text, note} = await getJson('POST', 'voice', wavFile(current.chunks));
     $('input').value = [$('input').value.trim(), text].filter(Boolean).join(' ');
@@ -511,12 +615,13 @@ async function finishRecording() {
     $('input').oninput();
   } finally {
     writing = false;
-    $('input').placeholder = 'Message your computer';
+    showTarget();
     updateStatus();
   }
 }
 
 async function press() {
+  if (about.speech) { toggleListening(); return; }  // The app hears and writes at the same time
   if (holding || starting || recorder || writing || busy) return;
   holding = starting = true;
   try {
@@ -575,7 +680,7 @@ async function watchScreen() {
         // One lost picture is normal on a mobile network
         if (++failures > 1) {
           notice(error.message);
-          showLoader('Trying again…');
+          showLoader(t('Trying again…'));
         }
         await new Promise(resolve => setTimeout(resolve, failures > 1 ? 3000 : 500));
       }
@@ -861,7 +966,7 @@ $('mouse').onclick = attempt(async event => {
     await send({kind: 'keys', text: keys});
   }
   if (next !== undefined) {
-    showLoader('Loading the next screen…');
+    showLoader(t('Loading the next screen…'));
     const response = await api('GET', 'screen?monitor=' + monitor + '&known=' + known);
     monitor = monitor % Number(response.headers.get('X-Monitors')) + 1;
     known = '';
@@ -870,7 +975,10 @@ $('mouse').onclick = attempt(async event => {
 });
 
 // The arrow puts the text where the computer is typing now
-const showArrow = () => { $('type').hidden = !$('type-text').value; };
+const showArrow = () => {
+  $('type').hidden = !$('type-text').value;
+  followText($('type-text'));
+};
 $('type-text').oninput = showArrow;
 $('type').onmousedown = event => event.preventDefault();  // The phone's keyboard stays open
 
@@ -909,26 +1017,53 @@ function showPart(screen) {
 $('show-chat').onclick = () => showPart(false);
 $('show-screen').onclick = () => showPart(true);
 
+// The app and its small window are two pages. What is chosen in one also counts in the other.
+window.addEventListener('storage', ({key, newValue}) => {
+  if (key === 'speak') {
+    speakReplies = newValue === 'yes';
+    if (!speakReplies) stopSpeaking();
+    showSpeakReplies();
+  }
+  if (key === 'language') language = newValue ?? '';
+  if (key === 'interface') location.reload();
+  if (key === 'target') {
+    target = newValue === 'phone' && about.can_control && about.control ? 'phone' : 'computer';
+    showTarget();
+  }
+});
+
 attempt(async () => {
-  const code = location.hash.slice(1);
+  const [code, ...choices] = location.hash.slice(1).split('&');
   history.replaceState(null, '', '/');
+  keepChoices(choices);
+  speakReplies = localStorage.getItem('speak') === 'yes';
+  language = localStorage.getItem('language') ?? '';
+  await loadInterface(localStorage.getItem('interface')).finally(() => document.body.classList.remove('loading'));
+  $('interface').replaceChildren(new Option(t('Phone’s language'), ''),
+    ...Object.entries(INTERFACES).map(([name, label]) => new Option(label, name)));
+  $('interface').value = localStorage.getItem('interface') ?? '';
+  prepareAssistant();
   showSpeakReplies();
   newChat();
   updateStatus();
   if (code) {
     const response = await fetch('/api/pair', {
-      method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({code}),
+      method: 'POST', headers: {'Content-Type': 'application/json', 'X-OpenFall-Token': token}, body: JSON.stringify({code}),
     });
     const data = await response.json().catch(() => ({}));
     if (response.ok) {
       token = data.token;
+      find = data.find;
       localStorage.setItem('token', token);
+      localStorage.setItem('find', JSON.stringify(find));
     } else if (!token) {
       askToPair(data.detail);
     }
   } else if (!token) {
     askToPair();
   }
+  if (token) tellApp();
+  if (token) navigator.serviceWorker?.register('/worker.js').catch(() => {});  // Opens this page later, too
   expectComputer();
   connect();
 })();

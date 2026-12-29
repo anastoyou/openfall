@@ -1,6 +1,6 @@
-# Skills and plugins
+# Skills, plugins and MCP servers
 
-Both live in OpenFall's data folder:
+Skills and plugins live in OpenFall's data folder:
 
 | System | Folder |
 | --- | --- |
@@ -67,3 +67,36 @@ def add_note(text: str) -> str:
 A plugin has all of your permissions. Install only code you trust. If one fails to load,
 Settings shows the reason. The packaged app contains only the Python packages that OpenFall
 itself uses. Run OpenFall from source if your plugin needs others.
+
+## MCP servers
+
+Many services and programs offer their tools as an MCP server. OpenFall can use these too, with
+any AI. Choose **Settings > Connected servers (MCP) > Add a server** and enter what the
+instructions of the server say, in one of three forms:
+
+| Form | Example |
+| --- | --- |
+| A command | `npx -y @modelcontextprotocol/server-memory` |
+| An address | `https://example.com/mcp` |
+| JSON, with one or more servers | `{"mcpServers": {"memory": {"command": "npx", "args": [...]}}}` |
+
+Keys belong under **Secrets**, one in each line. A program gets them as environment variables,
+such as `API_KEY=abc123`, and an address as headers, such as `Authorization: Bearer abc123`.
+Values under `env` and `headers` in JSON are kept as secrets too. Do not put a key into the
+command, because the command is saved in a file.
+
+The tools can be used from the next message. If a server does not connect, Settings shows the
+reason and **Try again**.
+
+- Commands with `npx` need [Node.js](https://nodejs.org), and those with `uvx` need
+  [uv](https://docs.astral.sh/uv/). Both are free.
+- Some addresses want you to sign in with a browser, which OpenFall cannot do by itself. The
+  free program `mcp-remote` does it: `npx -y mcp-remote https://example.com/mcp`.
+- Servers that only know the old "HTTP+SSE" way of 2024 are not supported as an address.
+  `mcp-remote` helps here as well.
+- OpenFall uses the tools of a server, not its prompts and resources.
+- A tool has five minutes for its answer.
+
+A server that you add as a command is a program with all of your permissions. Add only those you
+trust. OpenFall asks before each of their tools, unless the server marks it as one that only
+reads.

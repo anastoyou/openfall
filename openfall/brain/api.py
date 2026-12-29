@@ -25,6 +25,8 @@ from .prompt import system_prompt
 
 log = logging.getLogger(__name__)
 
+MAX_TOOLS = 128  # More are refused by some services
+
 
 def tool_schema(tool: Tool) -> dict[str, Any]:
     return {
@@ -67,8 +69,11 @@ async def _loop(task: Task, engine: Engine, client: openai.AsyncOpenAI) -> str:
     earlier = [checkpoint_message(summary, saved[:covered])] if summary else []
     if task.note:
         messages[-1]["content"] += "\n\n" + task.note
-    system = {"role": "system", "content": system_prompt(task.settings, task.store)}
-    tools = [tool_schema(tool) for tool in task.registry.all()]
+    system = {"role": "system", "content": system_prompt(
+        task.settings, task.store, task.instructions)}
+    # OpenFall's own come first, because connected servers can have any number.
+    offered = sorted(task.registry.all(), key=lambda tool: bool(tool.source))
+    tools = [tool_schema(tool) for tool in offered[:MAX_TOOLS]]
     options: dict[str, Any] = {"tools": tools} if tools else {}
     may_compact = True
 

@@ -3,34 +3,41 @@
 The phone gets its own small server on a second port, so the desktop interface and its
 settings are never reachable from outside. The Cloudflare tunnel needs no account, domain
 or shared Wi-Fi. Its address is new at every start and reaches the phone in a QR code, with
-a code that works once. After that the phone uses a token that lasts until OpenFall closes.
+a code that works once. After that the phone uses a token until it is removed. When OpenFall
+starts again, the phone finds the new address through relay.py.
 """
 
 from __future__ import annotations
 
 import asyncio
 import io
+import json
 import logging
 import secrets
 import socket
 import time
 import wave
 import zlib
-from typing import TYPE_CHECKING, Any, Literal
+from typing import TYPE_CHECKING, Annotated, Any, Literal
 
+import httpx
 import segno
 import uvicorn
-from fastapi import Depends, FastAPI, Header, HTTPException, Request, WebSocket
+from fastapi import Depends, FastAPI, Header, HTTPException, Query, Request, WebSocket
 from fastapi.responses import FileResponse, JSONResponse, Response
 from pydantic import BaseModel, Field
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 
+from .core import words
 from .core.attachments import MAX_FILES
-from .core.config import Effort, resource
+from .core.config import LANGUAGES, Effort, resource
+from .core.devices import Device, DeviceStore, device_name
 from .core.errors import AgentError
 from .core.registry import ToolError
-from .core.voice import synthesize, transcribe
+from .core.voice import spoken_note, synthesize, transcribe
 from .desktop import desktop
+from .handset import Answer
+from .relay import RELAY, leave_note
 from .tunnel import Tunnel
 
 if TYPE_CHECKING:
@@ -43,11 +50,14 @@ WEB_FILES = {
     "phone.css": "text/css; charset=utf-8",
     "phone.js": "text/javascript; charset=utf-8",
     "common.js": "text/javascript; charset=utf-8",
+    "assistant.js": "text/javascript; charset=utf-8",
     "icon.png": "image/png",
+    **words.FILES,
 }
 HEADERS = {
     "Content-Security-Policy": (
         "default-src 'self'; img-src 'self' blob:; media-src blob:; "
+        f"connect-src 'self' {RELAY} https://*.trycloudflare.com; "
         "object-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'"
     ),
     "X-Content-Type-Options": "nosniff",
@@ -55,7 +65,13 @@ HEADERS = {
     "Cache-Control": "no-store",
 }
 MAX_VOICE_BYTES = 8_000_000
+MAX_TOKEN_BYTES = 200
 LINK_SECONDS = 120
+MOVE_SECONDS = 120
+CLOSE_SECONDS = 2
+NOTE_CHECK_SECONDS = 60
+NOTE_SECONDS = 6 * 60 * 60  # The relay forgets a note after 12 hours
+REMOVED, LEAVING = 4001, 1001  # Why a connection is closed. The page knows the first one
 SCREEN_SIDE = 1440
 SCREEN_QUALITY = 55
 Fraction = Field(default=0, ge=0, le=1)
@@ -70,11 +86,20 @@ class ChatBody(BaseModel):
     conversation: int | None = None
     note: str = Field(default="", max_length=20_000)  # What else may have been said
     files: list[str] = Field(default=[], max_length=MAX_FILES)
+    # What the phone's own speech recognition understood, for each language
+    heard: dict[str, list[Annotated[str, Field(max_length=2_000)]]] = Field(
+        default={}, max_length=4
+    )
+    on: Literal["computer", "phone"] = "computer"  # What the task operates
 
 
 class ApprovalBody(BaseModel):
     id: str
     approved: bool
+
+
+class UndoBody(BaseModel):
+    changes: list[int] = Field(min_length=1, max_length=1000)
 
 
 class SpeedBody(BaseModel):
@@ -83,6 +108,7 @@ class SpeedBody(BaseModel):
 
 class SpeakBody(BaseModel):
     text: str = Field(max_length=20_000)
+    language: str = Field(default="", max_length=10)
 
 
 class InputBody(BaseModel):
@@ -103,10 +129,14 @@ class RemoteLink:
         self.address = ""
         self.problem = ""
         self.port = 0
+        self.devices = DeviceStore()
         self._code = ""
-        self._tokens: set[str] = set()
-        self._links: dict[str, tuple[str, float]] = {}
-        self._sockets: set[WebSocket] = set()
+        self._moves: dict[str, tuple[str, str, float]] = {}  # Device, token and end
+        self._links: dict[str, tuple[str, str, float]] = {}  # Device, file and end
+        self._sockets: dict[WebSocket, str] = {}  # And the device behind each
+        self._notes: dict[str, tuple[str, float]] = {}  # What each was told, and when
+        self._telling: asyncio.Task | None = None
+        self._address_changed = asyncio.Event()
         self._server: uvicorn.Server | None = None
         self._serving: asyncio.Task | None = None
         self._tunnel: Tunnel | None = None
@@ -119,6 +149,7 @@ class RemoteLink:
         self._new_code()
         listener = socket.socket()
         listener.bind(("127.0.0.1", 0))
+        listener.listen()  # Who comes before the server is ready waits instead of failing
         self.port = listener.getsockname()[1]
         self._server = uvicorn.Server(
             uvicorn.Config(
@@ -130,6 +161,7 @@ class RemoteLink:
             )
         )
         self._serving = asyncio.create_task(self._server.serve(sockets=[listener]))
+        self._telling = asyncio.create_task(self._tell_devices())
         if tunnel:
             loop = asyncio.get_running_loop()
 
@@ -145,7 +177,10 @@ class RemoteLink:
             return
         if self._tunnel is not None:
             self._tunnel.stop()
-        await self.disconnect()
+        self._telling.cancel()
+        self._moves.clear()
+        self._links.clear()
+        await self._close(list(self._sockets), LEAVING)
         self._server.should_exit = True
         await self._serving
         self._server = self._serving = self._tunnel = None
@@ -155,60 +190,121 @@ class RemoteLink:
         if tunnel is not self._tunnel:
             return  # A late report from a tunnel that was turned off
         self.address, self.problem = address, problem
+        self._address_changed.set()
         self.changed()
 
     def changed(self) -> None:
         """Tell the desktop interface to fetch the new state. Phones ignore this."""
         self.service.start_work(self.service.broadcast({"type": "phone"}))
 
+    async def _tell_devices(self) -> None:
+        """Keep a note with the current address for each device."""
+        while True:
+            for device in self.devices.all if self.address else []:
+                address, when = self._notes.get(device.id, ("", 0.0))
+                # Not the monotonic clock, which can stop while the computer sleeps
+                if address == self.address and 0 <= time.time() - when < NOTE_SECONDS:
+                    continue
+                try:
+                    await self._tell(device.id, self.address)
+                except httpx.HTTPError as exc:
+                    log.info("A device could not be told the address yet: %s", exc)
+                except Exception:
+                    log.exception("A device could not be told the address")
+            self._address_changed.clear()
+            try:
+                await asyncio.wait_for(self._address_changed.wait(), NOTE_CHECK_SECONDS)
+            except TimeoutError:
+                pass
+
+    async def _tell(self, identifier: str, address: str) -> None:
+        keys = await asyncio.to_thread(self.devices.keys, identifier)
+        if keys and self.devices.has(identifier):
+            await asyncio.to_thread(leave_note, *keys, address)
+            self._notes[identifier] = address, time.time()
+
     # Permissions
 
     def _new_code(self) -> None:
         self._code = secrets.token_urlsafe(24)
 
-    def pair(self, code: str) -> str:
-        if not secrets.compare_digest(code.encode(), self._code.encode()):
-            raise HTTPException(401, "This QR code was already used. Scan the new one.")
-        self._new_code()
-        token = secrets.token_urlsafe(32)
-        self._tokens.add(token)
-        log.info("A phone was connected")
+    async def pair(self, code: str, agent: str = "", before: str = "") -> dict[str, Any]:
+        """Let a device in with the code it scanned, or with the one from `move`."""
+        if secrets.compare_digest(code.encode(), self._code.encode()):
+            self._new_code()
+            device, token = self.devices.add(device_name(agent))
+            known = self.devices.find(before)
+            if known:  # The same device again
+                self.service.rename_device(known.id, device.id)
+                await self.remove([known.id])
+            log.info("A device was added: %s", device.name)
+            identifier = device.id
+        else:
+            identifier, token, until = self._moves.pop(code, ("", "", 0.0))
+            if until < time.monotonic() or not self.devices.has(identifier):
+                raise HTTPException(401, "This QR code was already used. Scan the new one.")
         self.changed()
-        return token
+        keys = await asyncio.to_thread(self.devices.keys, identifier)
+        find = {"topic": keys[0], "key": keys[1].hex()} if keys else None
+        return {"token": token, "find": find}
 
-    def allows(self, token: str) -> bool:
-        given = token.encode()
-        return any(secrets.compare_digest(given, known.encode()) for known in self._tokens)
+    def move(self, token: str) -> str:
+        """A code for a device that comes from an old address to this one.
 
-    def link(self, identifier: str) -> str:
+        The token itself would stay in the history of its browser.
+        """
+        device = self.devices.find(token)
+        if device is None:
+            raise HTTPException(401, "This device was removed on the computer.")
+        now = time.monotonic()
+        self._moves = {key: item for key, item in self._moves.items() if item[2] > now}
+        code = secrets.token_urlsafe(24)
+        self._moves[code] = (device.id, token, now + MOVE_SECONDS)
+        return code
+
+    def link(self, identifier: str, device: Device) -> str:
         """An address that saves one file, because a phone's download cannot send a token.
 
         It works for a short time. The Android app asks twice: first the page, then the
         phone's own download service.
         """
         now = time.monotonic()
-        self._links = {key: item for key, item in self._links.items() if item[1] > now}
+        self._links = {key: item for key, item in self._links.items() if item[2] > now}
         secret = secrets.token_urlsafe(32)
-        self._links[secret] = (identifier, now + LINK_SECONDS)
+        self._links[secret] = (device.id, identifier, now + LINK_SECONDS)
         return f"/files/{secret}"
 
     def linked_file(self, secret: str) -> str:
-        identifier, until = self._links.get(secret, ("", 0.0))
-        if until < time.monotonic():
+        device, identifier, until = self._links.get(secret, ("", "", 0.0))
+        if until < time.monotonic() or not self.devices.has(device):
             raise HTTPException(404, "This link has ended. Save the file again.")
         return identifier
 
-    async def disconnect(self) -> None:
-        """Withdraw access from every phone."""
-        self._tokens.clear()
-        self._links.clear()
-        self._new_code()
-        for connection in list(self._sockets):
-            try:
-                await connection.close(4001)
-            except RuntimeError:
+    async def remove(self, identifiers: list[str]) -> None:
+        """Withdraw access from these devices at once and for good."""
+        self._new_code()  # A lost phone may have seen the old one on the computer's screen
+        lost = [item for item, device in self._sockets.items() if device in identifiers]
+        for connection in lost:
+            self.service.stop_sending(connection)
+            self.service.handset.disconnect(self._sockets[connection], connection)
+        try:
+            self.devices.remove(identifiers)
+            await asyncio.to_thread(self.devices.forget_unused_secret)
+        finally:
+            self.service.forget_devices(identifiers)
+            for identifier in identifiers:
+                self._notes.pop(identifier, None)
+            await self._close(lost, REMOVED)
+            self.changed()
+
+    async def _close(self, connections: list[WebSocket], reason: int) -> None:
+        async def close(connection: WebSocket) -> None:
+            try:  # A phone without a signal would not answer for a long time.
+                await asyncio.wait_for(connection.close(reason), CLOSE_SECONDS)
+            except (TimeoutError, RuntimeError):
                 pass
-        self.changed()
+
+        await asyncio.gather(*map(close, connections))
 
     async def connect(self, connection: WebSocket) -> None:
         """The first message must be the token, which keeps it out of addresses."""
@@ -217,16 +313,31 @@ class RemoteLink:
             token = await asyncio.wait_for(connection.receive_text(), 10)
         except (TimeoutError, KeyError, RuntimeError):
             token = ""
-        if not self.allows(token):
-            await connection.close(4001)
+        device = self.devices.find(token)
+        if device is None:
+            await connection.close(REMOVED)
             return
-        self._sockets.add(connection)
+        self._sockets[connection] = device.id
+        self.devices.was_seen(device)
         self.changed()
         try:
-            await self.service.listen_to(connection)
+            await self.service.listen_to(
+                connection, lambda text: self._heard(connection, device.id, text)
+            )
         finally:
-            self._sockets.discard(connection)
+            self.service.handset.disconnect(device.id, connection)
+            self._sockets.pop(connection, None)
             self.changed()
+
+    def _heard(self, connection: WebSocket, device: str, text: str) -> None:
+        """The app says whether it may operate its phone."""
+        try:
+            message = json.loads(text)
+            on = message["type"] == "handset" and message["on"] is True
+        except (ValueError, KeyError, TypeError):
+            return
+        change = self.service.handset.connect if on else self.service.handset.disconnect
+        change(device, connection)
 
     # For the desktop interface
 
@@ -242,8 +353,13 @@ class RemoteLink:
             "problem": self.problem,
             "qr": rows,
             "link": link,
-            "paired": len(self._tokens),
+            "devices": [
+                {**device.model_dump(exclude={"token"}),
+                 "connected": device.id in self._sockets.values()}
+                for device in self.devices.all
+            ],
             "connected": len(self._sockets),
+            "can_remember": self.devices.can_remember,
         }
 
 
@@ -301,9 +417,11 @@ def create_phone_app(phone: RemoteLink) -> FastAPI:
         TrustedHostMiddleware, allowed_hosts=["127.0.0.1", "*.trycloudflare.com"]
     )
 
-    async def authorise(x_openfall_token: str = Header("")) -> None:
-        if not phone.allows(x_openfall_token):
+    async def authorise(x_openfall_token: str = Header("")) -> Device:
+        device = phone.devices.find(x_openfall_token)
+        if device is None:
             raise HTTPException(401, "Scan the QR code on the computer again.")
+        return device
 
     @app.middleware("http")
     async def add_headers(request, call_next):
@@ -326,9 +444,31 @@ def create_phone_app(phone: RemoteLink) -> FastAPI:
             raise HTTPException(404, "Not found")
         return FileResponse(WEB / name, media_type=WEB_FILES[name])
 
+    @app.get("/worker.js")
+    async def worker():
+        """At the top, because a browser lets it answer only for addresses below its own."""
+        return FileResponse(WEB / "worker.js", media_type="text/javascript; charset=utf-8")
+
     @app.post("/api/pair")
-    async def pair(body: PairBody):
-        return {"token": phone.pair(body.code)}
+    async def pair(
+        body: PairBody, user_agent: str = Header(""), x_openfall_token: str = Header("")
+    ):
+        return await phone.pair(body.code, user_agent, x_openfall_token)
+
+    @app.post("/api/move")
+    async def move(request: Request):
+        """Called by our page at an old address, so another origin may read the answer."""
+        headers = {"Access-Control-Allow-Origin": "*"}
+        data = bytearray()
+        async for chunk in request.stream():
+            data += chunk
+            if len(data) > MAX_TOKEN_BYTES:
+                break  # Too long for a token, so it is refused below
+        try:
+            code = phone.move(data.decode(errors="replace"))
+        except HTTPException as exc:
+            return JSONResponse({"detail": exc.detail}, exc.status_code, headers)
+        return JSONResponse({"code": code}, headers=headers)
 
     @app.websocket("/ws")
     async def events(websocket: WebSocket):
@@ -345,16 +485,43 @@ def create_phone_app(phone: RemoteLink) -> FastAPI:
             for chat in [row for row in chats if row["source"] == source][:50]
         ]}
 
+    @app.get("/api/search", dependencies=private)
+    async def search(text: str = Query(max_length=200)):
+        return await asyncio.to_thread(service.store.search, text)
+
     @app.get("/api/conversations/{conversation}", dependencies=private)
     async def items(conversation: int):
         return service.history(conversation)
 
-    @app.post("/api/chat", dependencies=private)
-    async def chat(body: ChatBody):
-        chat = service.start_chat(
-            body.text, body.conversation, body.note, from_phone=True, files=body.files
+    @app.post("/api/chat")
+    async def chat(body: ChatBody, x_openfall_token: str = Header("")):
+        device = await authorise(x_openfall_token)
+        note = spoken_note(body.heard) if body.heard else body.note
+        return service.send(
+            body.text, body.conversation, note, True, body.files, device.id,
+            on_phone=body.on == "phone",
         )
-        return {"conversation": chat}
+
+    @app.post("/api/handset")
+    async def handset(answer: Answer, x_openfall_token: str = Header("")):
+        """The app answers after it did something on its phone."""
+        device = await authorise(x_openfall_token)
+        return {"ok": service.handset.answered(device.id, answer)}
+
+    @app.post("/api/changes/undo", dependencies=private)
+    async def undo(body: UndoBody):
+        await service.undo(body.changes)
+        return {"ok": True}
+
+    @app.post("/api/queue/continue", dependencies=private)
+    async def continue_queue():
+        service.go_on()
+        return {"ok": True}
+
+    @app.delete("/api/queue/{identifier}", dependencies=private)
+    async def remove_waiting(identifier: str):
+        service.drop(lambda message: message.id == identifier)
+        return {"ok": True}
 
     @app.post("/api/files", dependencies=private)
     async def attach(request: Request, x_file_name: str = Header("file")):
@@ -369,10 +536,11 @@ def create_phone_app(phone: RemoteLink) -> FastAPI:
         service.forget_file(identifier)
         return {"ok": True}
 
-    @app.post("/api/files/{identifier}/link", dependencies=private)
-    async def link(identifier: str):
+    @app.post("/api/files/{identifier}/link")
+    async def link(identifier: str, x_openfall_token: str = Header("")):
+        device = await authorise(x_openfall_token)
         service.file(identifier)
-        return {"link": phone.link(identifier)}
+        return {"link": phone.link(identifier, device)}
 
     @app.get("/files/{secret}")
     async def save_file(secret: str):
@@ -421,7 +589,11 @@ def create_phone_app(phone: RemoteLink) -> FastAPI:
 
     @app.post("/api/speak", dependencies=private)
     async def speak(body: SpeakBody):
-        audio = await synthesize(body.text, service.settings)
+        settings = service.settings
+        if body.language in LANGUAGES and not body.language.startswith("en-"):
+            chosen = {"language": body.language, "voice": "native"}
+            settings = settings.model_copy(update=chosen)
+        audio = await synthesize(body.text, settings)
         return Response(audio, media_type="audio/mpeg")
 
     @app.get("/api/screen", dependencies=private)

@@ -9,7 +9,7 @@
   <script src="/web/common.js" defer></script>
   <script src="/web/app.js" defer></script>
 </head>
-<body>
+<body class="loading">
   <svg hidden>
     <symbol id="i-menu" viewBox="0 0 24 24"><path d="M4 7h16M4 12h16M4 17h10"/></symbol>
     <symbol id="i-new" viewBox="0 0 24 24"><path d="M12 5H7a3 3 0 0 0-3 3v9a3 3 0 0 0 3 3h9a3 3 0 0 0 3-3v-5M10 14l.6-3L18 3.6l2.4 2.4-7.4 7.4Z"/></symbol>
@@ -32,6 +32,7 @@
   <aside id="sidebar">
     <div class="brand"><img class="mark" src="/web/icon.png" alt=""> OpenFall</div>
     <button id="new-chat" class="row primary"><svg><use href="#i-new"/></svg> New chat</button>
+    <input type="search" id="search" maxlength="200" autocomplete="off" aria-label="Search chats" placeholder="Search chats">
     <div id="sources"></div>
     <nav id="chats" aria-label="Chats"></nav>
     <button id="open-phone" class="row quiet" hidden><svg><use href="#i-phone"/></svg> Phone &amp; remote</button>
@@ -60,6 +61,7 @@
     <div id="approvals"></div>
     <div id="notice" role="alert" hidden></div>
 
+    <section id="queue" aria-label="Messages that wait" hidden></section>
     <form id="composer">
       <div id="attached"></div>
       <textarea id="input" rows="1" aria-label="Message"
@@ -88,6 +90,7 @@
       <strong id="flyout-status"></strong>
       <span id="flyout-text"></span>
     </div>
+    <button type="button" id="flyout-answer" class="primary" hidden>Answer</button>
     <button type="button" id="flyout-mic" class="round" aria-label="Speak"><svg><use href="#i-mic"/></svg>
     </button>
     <button type="button" id="flyout-stop" class="round danger" aria-label="Stop" title="Stop" hidden><svg><use href="#i-stop"/></svg>
@@ -96,6 +99,7 @@
 
   <dialog id="phone">
     <div id="phone-details" class="phone-card"></div>
+    <ul id="phone-devices" class="saved devices"></ul>
     <div class="actions"><button type="button" id="close-phone">Close</button></div>
   </dialog>
 
@@ -106,13 +110,13 @@
       <h3>AI service</h3>
       <label>Service <select name="provider"></select></label>
       <label>Model
-        <input name="model" list="models" autocomplete="off">
+        <input name="model" dir="ltr" list="models" autocomplete="off">
         <datalist id="models"></datalist>
       </label>
       <details>
         <summary>Key and address</summary>
         <label id="base-url-row">Service address
-          <input name="base_url" type="url" placeholder="Leave empty for the usual address">
+          <input name="base_url" type="url" dir="ltr" placeholder="Leave empty for the usual address">
         </label>
         <div id="keys"></div>
       </details>
@@ -138,20 +142,63 @@
         <input name="max_steps" type="number" min="1" max="1000" required>
       </label>
 
+      <h3>Language</h3>
+      <label>OpenFall’s menus and messages
+        <select name="interface"></select>
+      </label>
+      <p>The assistant answers in the language you use with it, whatever you choose here.</p>
+
+      <h3>Start</h3>
+      <label class="switch">
+        <input type="checkbox" id="autostart"> Start OpenFall when the computer starts
+      </label>
+      <p id="autostart-result" role="status"></p>
+      <p>It starts after you sign in and does not open its window. Open OpenFall as usual to see it.</p>
+
       <h3>Phone and remote access</h3>
       <label class="switch">
         <input type="checkbox" name="phone_access"> Let connected phones and browsers control this computer
       </label>
+      <ul id="devices" class="saved devices"></ul>
 
       <h3>Voice</h3>
       <label>I speak
         <select name="language"></select>
       </label>
       <label class="switch">
+        <input type="checkbox" name="wake_word"> Start listening when I say “Hey OpenFall”
+      </label>
+      <p id="wake-note" role="status"></p>
+      <p>Wait for the short sound, then speak. The microphone stays on for this, but the sound does
+        not leave this computer. It downloads a speech model of 39 MB once, and understands English
+        sounds best.</p>
+      <label class="switch">
         <input type="checkbox" name="speak_replies"> Read replies aloud
       </label>
       <label>Voice <select name="voice"></select></label>
       <button type="button" id="try-voice">Hear this voice</button>
+
+      <h3>Connected servers (MCP)</h3>
+      <p>They give the assistant more tools, for example for GitHub, Notion or your calendar.</p>
+      <ul id="servers" class="saved devices"></ul>
+      <details id="new-server">
+        <summary>Add a server</summary>
+        <label>Command, address or JSON from its instructions
+          <textarea id="server-source" dir="ltr" rows="3" spellcheck="false" autocomplete="off"
+            placeholder="npx -y @modelcontextprotocol/server-memory"></textarea>
+        </label>
+        <label>Name
+          <input id="server-name" maxlength="40" autocomplete="off" placeholder="Chosen automatically">
+        </label>
+        <label>Secrets, one in each line
+          <textarea id="server-secrets" dir="ltr" rows="2" spellcheck="false" autocomplete="off"
+            placeholder="API_KEY=abc123"></textarea>
+        </label>
+        <p>Add only servers that you trust. A command starts a program that can do everything you
+          can do. OpenFall asks you before each risky tool, unless you chose “Never”.</p>
+        <button type="button" id="add-server">Add</button>
+      </details>
+      <p id="server-result" role="status"></p>
 
       <h3>Scheduled tasks</h3>
       <ul id="schedules" class="saved"></ul>

@@ -14,6 +14,7 @@ import tempfile
 import threading
 import time
 import wave
+from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
@@ -69,11 +70,54 @@ def _load_sounddevice() -> Any:
     return sounddevice
 
 
+def open_microphone(hear: Callable[[bytes], None]) -> Any:
+    """Start listening, or say why that does not work. The result has to be closed."""
+    try:
+        sounddevice = _load_sounddevice()
+    except OSError as exc:  # Its library is missing, which only happens on Linux
+        raise AgentError(
+            "The microphone needs the PortAudio library. Install the package "
+            "libportaudio2 (portaudio on Fedora and Arch), then start OpenFall again."
+        ) from exc
+    try:
+        stream = sounddevice.RawInputStream(
+            samplerate=SAMPLE_RATE,
+            channels=1,
+            dtype="int16",
+            blocksize=SAMPLE_RATE // 20,
+            callback=lambda data, *_: hear(bytes(data)),
+        )
+        stream.start()
+    except sounddevice.PortAudioError as exc:
+        raise AgentError(
+            "The microphone could not be used. Check that it is connected."
+            if LINUX
+            else "The microphone could not be used. Check that it is connected and allowed "
+            "in the system's privacy settings."
+        ) from exc
+    return stream
+
+
+def play(sound: bytes) -> None:
+    """Play 16-bit sound and wait for its end. Without a speaker, nothing happens."""
+    try:
+        sounddevice = _load_sounddevice()
+        with sounddevice.RawOutputStream(
+            samplerate=SAMPLE_RATE, channels=1, dtype="int16"
+        ) as stream:
+            stream.write(sound)
+    except Exception as exc:
+        log.info("A sound could not be played: %s", exc)
+
+
 class Recorder:
     """Records until stop() is called. `finished` turns true after the user pauses."""
 
-    def __init__(self, silence_seconds: float = 0.8) -> None:
+    def __init__(
+        self, silence_seconds: float = 0.8, wait_seconds: float = MAX_SECONDS
+    ) -> None:
         self.silence_seconds = silence_seconds
+        self.wait_seconds = wait_seconds  # For the first word
         self._chunks: list[bytes] = []
         self._lock = threading.Lock()
         self._stream: Any = None
@@ -94,7 +138,9 @@ class Recorder:
             return True
         with self._lock:
             last = self._last_speech
-        return last is not None and now - last > self.silence_seconds
+        if last is None:
+            return self._stream is not None and now - self._started > self.wait_seconds
+        return now - last > self.silence_seconds
 
     @property
     def finished(self) -> bool:
@@ -105,30 +151,8 @@ class Recorder:
         return self._last_speech is not None
 
     def start(self) -> None:
-        try:
-            sounddevice = _load_sounddevice()
-        except OSError as exc:  # Its library is missing, which only happens on Linux
-            raise AgentError(
-                "The microphone needs the PortAudio library. Install the package "
-                "libportaudio2 (portaudio on Fedora and Arch), then start OpenFall again."
-            ) from exc
-        try:
-            stream = sounddevice.RawInputStream(
-                samplerate=SAMPLE_RATE,
-                channels=1,
-                dtype="int16",
-                blocksize=SAMPLE_RATE // 20,
-                callback=lambda data, *_: self.add(bytes(data)),
-            )
-            self._started = time.monotonic()
-            self._stream = stream
-            stream.start()
-        except sounddevice.PortAudioError as exc:
-            self._stream = None
-            where = "" if LINUX else " and allowed in the system's privacy settings"
-            raise AgentError(
-                f"The microphone could not be used. Check that it is connected{where}."
-            ) from exc
+        self._started = time.monotonic()
+        self._stream = open_microphone(self.add)
 
     def stop(self) -> bytes:
         """Stop recording and return a WAV file."""
@@ -217,7 +241,12 @@ async def transcribe(wav: bytes, settings: Settings) -> tuple[str, str]:
         return "", ""
     # Speech in the other language loses most of its words.
     text = max((guesses[0] for guesses in heard.values()), key=lambda t: len(t.split()))
-    return text, VOICE_NOTE + json.dumps(heard, ensure_ascii=False)
+    return text, spoken_note(heard)
+
+
+def spoken_note(heard: dict[str, list[str]]) -> str:
+    """What the AI is told about a message that was spoken."""
+    return VOICE_NOTE + json.dumps(heard, ensure_ascii=False)
 
 
 _native: dict[str, str] = {}

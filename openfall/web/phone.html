@@ -8,9 +8,10 @@
   <link rel="icon" href="/web/icon.png">
   <link rel="stylesheet" href="/web/phone.css">
   <script src="/web/common.js" defer></script>
+  <script src="/web/assistant.js" defer></script>
   <script src="/web/phone.js" defer></script>
 </head>
-<body>
+<body class="loading">
   <svg hidden>
     <symbol id="i-menu" viewBox="0 0 24 24"><path d="M4 7h16M4 12h16M4 17h10"/></symbol>
     <symbol id="i-new" viewBox="0 0 24 24"><path d="M12 5H7a3 3 0 0 0-3 3v9a3 3 0 0 0 3 3h9a3 3 0 0 0 3-3v-5M10 14l.6-3L18 3.6l2.4 2.4-7.4 7.4Z"/></symbol>
@@ -22,8 +23,10 @@
     <symbol id="i-clip" viewBox="0 0 24 24"><path d="m19.500 11.500-7.800 7.800a5 5 0 0 1-7-7l8.200-8.200a3.300 3.300 0 0 1 4.700 4.700l-8 8a1.600 1.600 0 0 1-2.400-2.300l7-7"/></symbol>
     <symbol id="i-file" viewBox="0 0 24 24"><path d="M13 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V9Zm0 0v6h6"/></symbol>
     <symbol id="i-phone" viewBox="0 0 24 24"><path d="M8 3h8a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2Zm3 15h2"/></symbol>
+    <symbol id="i-expand" viewBox="0 0 24 24"><path d="M14 5h5v5m0-5-6 6M10 19H5v-5m0 5 6-6"/></symbol>
     <symbol id="i-save" viewBox="0 0 24 24"><path d="M12 4v11m-5-5 5 5 5-5M5 20h14"/></symbol>
     <symbol id="i-speed" viewBox="0 0 24 24"><path d="M5.600 18a9 9 0 1 1 12.800 0M12 13l4-4.500"/></symbol>
+    <symbol id="i-language" viewBox="0 0 24 24"><path d="M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18Zm-8.500 9h17M12 3c-5 5-5 13 0 18m0-18c5 5 5 13 0 18"/></symbol>
     <symbol id="i-mic" viewBox="0 0 24 24"><path d="M12 15a3 3 0 0 0 3-3V6a3 3 0 0 0-6 0v6a3 3 0 0 0 3 3Zm6-3a6 6 0 0 1-12 0M12 18v3"/></symbol>
     <symbol id="i-send" viewBox="0 0 24 24"><path d="M12 19V5m-6 6 6-6 6 6"/></symbol>
     <symbol id="i-stop" viewBox="0 0 24 24"><path d="M8 7h8a1 1 0 0 1 1 1v8a1 1 0 0 1-1 1H8a1 1 0 0 1-1-1V8a1 1 0 0 1 1-1Z" fill="currentColor"/></symbol>
@@ -39,12 +42,15 @@
   </svg>
 
   <header>
+    <i id="orb" aria-hidden="true"></i>
     <button id="menu" class="icon" aria-label="Chats"><svg><use href="#i-menu"/></svg></button>
     <div id="heading">
       <strong id="title">New chat</strong>
       <span id="status" role="status">Connecting…</span>
     </div>
     <button class="icon new-chat" aria-label="New chat"><svg><use href="#i-new"/></svg></button>
+    <button id="expand" class="icon" aria-label="Open the whole app"><svg><use href="#i-expand"/></svg></button>
+    <button id="close-popup" class="icon" aria-label="Close"><svg><use href="#i-close"/></svg></button>
     <nav aria-label="What to show">
       <button id="show-chat" aria-label="Chat" aria-pressed="true"><svg><use href="#i-chat"/></svg></button>
       <button id="show-screen" aria-label="Screen of the computer" aria-pressed="false"><svg><use href="#i-screen"/></svg></button>
@@ -60,6 +66,7 @@
       <button id="close-drawer" class="icon" aria-label="Close"><svg><use href="#i-close"/></svg></button>
     </div>
     <button class="row new-chat"><svg><use href="#i-new"/></svg><span>New chat</span></button>
+    <input type="search" id="search" maxlength="200" autocomplete="off" aria-label="Search chats" placeholder="Search chats">
     <div id="sources"></div>
     <div id="chats"><i class="skeleton"></i><i class="skeleton"></i><i class="skeleton"></i><i class="skeleton"></i></div>
     <label id="speed-row" class="row" hidden>
@@ -70,15 +77,33 @@
         <option value="high">Careful</option>
       </select>
     </label>
+    <label class="row">
+      <svg><use href="#i-language"/></svg><span>Language</span>
+      <select id="interface"></select>
+    </label>
+    <button id="open-phone-settings" class="row" hidden><svg><use href="#i-phone"/></svg><span>This phone</span></button>
     <button id="speak-replies" class="row" role="switch" aria-checked="false">
       <svg><use href="#i-sound"/></svg><span>Read replies aloud</span><i class="switch"></i>
     </button>
+  </dialog>
+
+  <dialog id="phone-settings" aria-label="This phone">
+    <div class="top">
+      <strong>This phone</strong>
+      <button id="close-phone-settings" class="icon" aria-label="Close"><svg><use href="#i-close"/></svg></button>
+    </div>
+    <div id="phone-choices"></div>
   </dialog>
 
   <main id="chat">
     <section id="messages" aria-live="polite"></section>
     <div id="dots" role="status" aria-label="Working" hidden><i></i><i></i><i></i></div>
     <div id="approvals"></div>
+    <section id="queue" aria-label="Messages that wait" hidden></section>
+    <div id="target" role="group" aria-label="What to control" hidden>
+      <button type="button" value="computer"><svg><use href="#i-screen"/></svg><span>Computer</span></button>
+      <button type="button" value="phone"><svg><use href="#i-phone"/></svg><span>This phone</span></button>
+    </div>
     <div id="attached"></div>
     <form id="composer" class="field">
       <input type="file" id="file-input" multiple hidden>
@@ -90,7 +115,7 @@
     </form>
   </main>
 
-  <main id="screen" hidden>
+  <main id="screen" dir="ltr" hidden>
     <div id="view">
       <img id="picture" alt="The screen of the computer" draggable="false" hidden>
       <svg id="pointer" viewBox="0 0 16 24" aria-hidden="true"><path d="M1 1v18l5-4 3 8 4-2-3-7h6z"/></svg>

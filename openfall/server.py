@@ -16,6 +16,7 @@ import threading
 import time
 import webbrowser
 from collections.abc import AsyncIterator, Callable
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Literal
 
@@ -26,6 +27,7 @@ from fastapi import (
     FastAPI,
     Header,
     HTTPException,
+    Query,
     Request,
     WebSocket,
     WebSocketDisconnect,
@@ -34,9 +36,11 @@ from fastapi.responses import FileResponse, JSONResponse, Response, StreamingRes
 from pydantic import BaseModel, Field
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 
-from . import __version__, hotkey, mcp
+from . import __version__, autostart, hotkey, mcp
 from .brain import claude_code, engines, free
-from .brain.agent import Agent
+from .brain.agent import Agent, Emit
+from .connections import Connections
+from .core import words
 from .core.attachments import (
     MAX_FILES,
     PICTURES,
@@ -63,9 +67,13 @@ from .core.memory import MemoryStore
 from .core.permissions import ApprovalRequest, PermissionGate
 from .core.registry import ToolError, ToolRegistry
 from .core.schedule import ScheduleStore
-from .core.voice import VOICES, Recorder, synthesize, transcribe
+from .core.voice import VOICES, Recorder, play, synthesize, transcribe
+from .core.wake import WakeWord, chime
 from .desktop import desktop
+from .handset import INSTRUCTIONS as PHONE_INSTRUCTIONS
+from .handset import Handset
 from .remote import RemoteLink
+from .tools.files import undo_file_change
 from .update import Updater, count_downloads
 from .window import NoWindow
 
@@ -75,6 +83,9 @@ SCHEDULE_CHECK_SECONDS = 10
 SEND_SECONDS = 5
 KEEP_ALIVE_SECONDS = 15
 COUNT_SECONDS = 60 * 60
+MAX_WAITING = 20  # Messages
+WAKE_WAIT_SECONDS = 8  # For the first word after "Hey OpenFall"
+PAGE_SECONDS = 15  # Until a window that was opened shows the interface
 SCHEDULED_NOTE = (
     "[The program started this scheduled task. The user asked for it earlier and may not "
     "be at the PC. If it is a reminder, just say it.]"
@@ -85,6 +96,7 @@ WEB_FILES = {
     "app.js": "text/javascript; charset=utf-8",
     "common.js": "text/javascript; charset=utf-8",
     "icon.png": "image/png",
+    **words.FILES,
 }
 SECURITY_HEADERS = {
     "Content-Security-Policy": (
@@ -131,20 +143,69 @@ class SetupBody(BaseModel):
     action: Literal["install", "login"]
 
 
-class FlyoutBody(BaseModel):
+class UndoBody(BaseModel):
+    changes: list[int] = Field(min_length=1, max_length=1000)
+
+
+class ServerBody(BaseModel):
+    name: str = Field(default="", max_length=100)
+    source: str = Field(max_length=20_000)  # A command, an address or JSON
+    secrets: str = Field(default="", max_length=20_000)
+
+
+class SwitchBody(BaseModel):
     on: bool
 
 
+@dataclass(eq=False)
+class Message:
+    """What the user asked for. It waits while another task is running."""
+
+    text: str
+    conversation: int
+    note: str = ""
+    from_phone: bool = False
+    files: list[str] = field(default_factory=list)
+    device: str = ""  # The phone that sent it
+    on_phone: bool = False  # The task operates that phone, not this computer
+    queued: bool = False
+    held: bool = False  # Waits until the user says so, even when nothing is running
+    id: str = field(default_factory=lambda: secrets.token_hex(8))
+
+
+def describe_change(row: dict[str, Any]) -> dict[str, Any]:
+    """What the interface shows about a file that was moved or deleted."""
+    before, now = Path(row["before"]), Path(row["now"])
+    kind, to = row["kind"], ""
+    if kind == "moved":
+        renamed = before.parent == now.parent
+        kind, to = ("renamed", now.name) if renamed else ("moved", now.parent.name)
+    return {
+        "id": row["id"], "kind": kind, "name": before.name, "before": str(before),
+        "to": to, "undone": bool(row["undone"]), "can_undo": bool(row["now"]),
+    }
+
+
 def history_items(
-    messages: list[dict[str, Any]], files: list[dict[str, Any]] = ()
+    messages: list[dict[str, Any]], files: list[dict[str, Any]] = (),
+    changes: list[dict[str, Any]] = (),
 ) -> list[dict[str, Any]]:
     """Turn stored messages into what the interface shows."""
+    changed = {row["call"]: describe_change(row) for row in changes}
+    task: list[dict[str, Any]] = []  # What the task changed. This is shown after its reply
+
+    def end_task() -> None:
+        if task:
+            items.append({"type": "changes", "items": task.copy()})
+            task.clear()
+
     attached = {row["path"]: describe(row) for row in files if not row["call"]}
     sent = {row["call"]: describe(row) for row in files if row["call"]}
     results = {m["tool_call_id"]: m["content"] for m in messages if m["role"] == "tool"}
     items: list[dict[str, Any]] = []
     for message in messages:
         if message["role"] == "user":
+            end_task()
             text, paths = split_files(message["content"])
             known = [attached[path] for path in paths if path in attached]
             items.append({"type": "user", "text": text, "files": known})
@@ -167,6 +228,9 @@ def history_items(
                 )
                 if call["id"] in sent:
                     items.append({"type": "file", "file": sent[call["id"]]})
+                if call["id"] in changed:
+                    task.append(changed[call["id"]])
+    end_task()
     return items
 
 
@@ -186,23 +250,45 @@ class Service:
         plugins = data_dir() / "plugins"
         plugins.mkdir(exist_ok=True)
         self.plugin_errors = self.registry.load_plugins(plugins)
+        self.connections = Connections(
+            self.registry, lambda: self.start_work(self.broadcast({"type": "servers"}))
+        )
         self.agent = Agent(self.registry, self.store, self.settings)
         self.port = 0  # Set by the server
         self._sign_in = free.SignIn()
-        self.busy = False
+        self.current: Message | None = None  # The one whose task is running
+        self._waiting: list[Message] = []
+        self._undoing = asyncio.Lock()
+        self._put_back: dict[int, list[str]] = {}  # What the AI does not know, by chat
         self.recording = "off"
         self._record_action = ""
         self._downloads: tuple[float, int] | None = None
         for row in self.store.files(None):  # Attached before the last exit, but not sent
             self.forget_file(row["id"])
         self._sockets: set[WebSocket] = set()
+        self._pages = 0  # Open interfaces on this computer
+        self.window.has_page = lambda: self._pages > 0
+        self._loop: asyncio.AbstractEventLoop | None = None
+        self.wake = WakeWord(self._heard_wake, self._wake_changed)
+        self._wake_lock = asyncio.Lock()
+        self._woken = False  # The next recording follows "Hey OpenFall"
         self._send_lock = asyncio.Lock()
         self._pending: dict[str, tuple[asyncio.Future, dict[str, Any]]] = {}
         self._tasks: set[asyncio.Task] = set()
+        self.handset = Handset(is_asking=lambda: bool(self._pending))
         self.remote = RemoteLink(self)
         self.updater = Updater(
-            self.broadcast, lambda: self.busy or self.recording != "off"
+            self.broadcast, lambda: self.occupied or self.recording != "off"
         )
+
+    @property
+    def busy(self) -> bool:
+        return self.current is not None
+
+    @property
+    def occupied(self) -> bool:
+        """Also true between two messages of the queue."""
+        return self.busy or any(not message.held for message in self._waiting)
 
     # Opening the interface
 
@@ -236,9 +322,16 @@ class Service:
 
     async def connect(self, connection: WebSocket) -> None:
         await connection.accept()
-        await self.listen_to(connection)
+        self._pages += 1
+        self.start_work(asyncio.to_thread(self.window.opened))
+        try:
+            await self.listen_to(connection)
+        finally:
+            self._pages -= 1
 
-    async def listen_to(self, connection: WebSocket) -> None:
+    async def listen_to(
+        self, connection: WebSocket, heard: Callable[[str], None] = lambda text: None
+    ) -> None:
         """Send live events until the other side leaves."""
         async with self._send_lock:
             await connection.send_json(
@@ -247,16 +340,20 @@ class Service:
                     "busy": self.busy,
                     "recording": self.recording,
                     "approvals": [event for _, event in self._pending.values()],
+                    "queue": self._queue(),
                 }
             )
             self._sockets.add(connection)
         try:
             while True:
-                await connection.receive_text()
+                heard(await connection.receive_text())
         except WebSocketDisconnect:
             pass
         finally:
             self._sockets.discard(connection)
+
+    def stop_sending(self, connection: WebSocket) -> None:
+        self._sockets.discard(connection)
 
     # Approvals
 
@@ -271,6 +368,8 @@ class Service:
             "description": request.description.split("\n\n")[0],
             "arguments": json.loads(json.dumps(request.arguments, default=str)),
         }
+        if self.current and self.current.on_phone:
+            event |= self.handset.question(request.tool, request.arguments)
         self._pending[identifier] = (future, event)
         try:
             await self._tell_window(self.window.attention, True)
@@ -306,62 +405,221 @@ class Service:
         if not self.has_conversation(conversation):
             raise HTTPException(404, "That chat no longer exists")
         files = self.store.files(conversation)
-        return history_items(self.store.messages(conversation), files)
+        changes = self.store.changes(conversation)
+        return history_items(self.store.messages(conversation), files, changes)
 
-    def start_chat(
+    def send(
         self,
         text: str,
         conversation: int | None,
         note: str = "",
         from_phone: bool = False,
         files: list[str] = (),
-    ) -> int:
+        device: str = "",
+        on_phone: bool = False,
+    ) -> dict[str, Any]:
+        """Start a task. While others are running, the message waits for its turn."""
         text = text.strip()
         if not text and not files:
             raise AgentError("The message is empty.")
-        if self.busy:
-            raise AgentError("Another task is still running.")
+        queued = self.occupied
+        if queued and len(self._waiting) >= MAX_WAITING:
+            raise AgentError(
+                f"{MAX_WAITING} messages wait already. Remove one or send this later."
+            )
+        rows = self._files_to_send(files, conversation)
+        if conversation is None or not self.has_conversation(conversation):
+            title = text or ", ".join(row["name"] for row in rows)
+            source = "phone" if from_phone else "computer"
+            conversation = self.store.new_conversation(title, source)
+        message = Message(
+            text, conversation, note, from_phone, list(files), device, on_phone, queued
+        )
+        if queued:
+            self._waiting.append(message)
+            self._show_queue()
+        else:
+            self._start(message)
+        return {"conversation": conversation, "queued": queued}
+
+    def _files_to_send(
+        self, files: list[str], conversation: int | None
+    ) -> list[dict[str, Any]]:
         rows = [self.store.file(identifier) for identifier in files]
         for row in rows:
             # A file of another chat stays there, and one that was sent belongs to its task.
             if not row or row["call"] or row["conversation"] not in (None, conversation):
                 raise AgentError("An attached file is no longer there. Attach it again.")
-        if conversation is None or not self.has_conversation(conversation):
-            title = text or ", ".join(row["name"] for row in rows)
-            source = "phone" if from_phone else "computer"
-            conversation = self.store.new_conversation(title, source)
-        self.store.attach(list(files), conversation)
-        self.busy = True
-        self.start_work(self._chat(conversation, text, note, from_phone, rows))
-        return conversation
+        return rows
 
-    async def _chat(
-        self, conversation: int, text: str, note: str, from_phone: bool,
-        files: list[dict[str, Any]],
-    ) -> None:
-        details = {"conversation": conversation, "from_phone": from_phone}
+    def _start(self, message: Message) -> None:
+        rows = self._files_to_send(message.files, message.conversation)
+        self.store.attach(message.files, message.conversation)
+        self.current = message
+        self.update_wake()
+        self.agent.prepare()
+        self.start_work(self._chat(message, rows))
+
+    async def _chat(self, message: Message, files: list[dict[str, Any]]) -> None:
+        details = {
+            "conversation": message.conversation,
+            "from_phone": message.from_phone,
+            "queued": message.queued,
+            "on_phone": message.on_phone,
+        }
 
         async def emit(event: dict[str, Any]) -> None:
             await self.broadcast({**event, **details})
 
+        before = {row["id"]: row["undone"] for row in self.store.changes()}
         try:
-            await self._tell_window(self.window.working, True)
+            # The window makes room only for work on this computer.
+            await self._tell_window(self.window.working, not message.on_phone)
             shown = [describe(row) for row in files]
-            await emit({"type": "user", "text": text, "files": shown})
-            text = with_files(text, [row["path"] for row in files])
-            gate = PermissionGate(self.ask, self.settings.permission_mode)
-            await self.agent.run(conversation, text, gate, emit, note)
+            await emit({"type": "user", "text": message.text, "files": shown})
+            text = with_files(message.text, [row["path"] for row in files])
+            await self._run(message, text, emit)
         except AgentError as exc:
+            self.hold()
             await emit({"type": "error", "text": str(exc)})
         except Exception:
             log.exception("The task failed")
+            self.hold()
             await emit(
                 {"type": "error", "text": "Something went wrong. Details are in the log."}
             )
         finally:
             await self._tell_window(self.window.working, False)
-            self.busy = False
+            self.current = None
+            await self._show_changes(before, message.conversation, emit)
             await emit({"type": "idle"})
+            self._start_next()
+            self.update_wake()
+
+    async def _run(self, message: Message, text: str, emit: Emit) -> None:
+        mode = self.settings.permission_mode
+        if not message.on_phone:
+            gate = PermissionGate(self.ask, mode)
+            notes = [message.note, *self._put_back.pop(message.conversation, [])]
+            note = "\n\n".join(notes).strip()
+            await self.agent.run(message.conversation, text, gate, emit, note)
+            return
+        # "Never ask" was chosen for the computer. A phone holds other things.
+        gate = PermissionGate(self.ask, "ask_sensitive" if mode == "allow_all" else mode)
+        self.handset.begin(message.device)
+        await self.agent.run(
+            message.conversation, text, gate, emit, message.note,
+            self.handset.registry, PHONE_INSTRUCTIONS,
+        )
+
+    # Files that were moved or deleted
+
+    async def _show_changes(
+        self, before: dict[int, int], conversation: int, emit: Emit
+    ) -> None:
+        """After a task: what it moved or deleted, and what it put back."""
+        rows = self.store.changes()
+        undone = [
+            row["id"] for row in rows if row["undone"] and not before.get(row["id"], 1)
+        ]
+        if undone:
+            await self.broadcast({"type": "undone", "changes": undone})
+        new = [
+            describe_change(row) for row in reversed(rows)
+            if row["id"] not in before and row["conversation"] == conversation
+        ]
+        if new:
+            await emit({"type": "changes", "items": new})
+
+    async def undo(self, changes: list[int]) -> None:
+        """The user pressed the button. The newest change is undone first."""
+        if self.busy:
+            raise AgentError("Wait for the current task to finish first.")
+        done = []
+        async with self._undoing:
+            chats = {row["id"]: row["conversation"] for row in self.store.changes()}
+            try:
+                for number in sorted(set(changes) & chats.keys(), reverse=True):
+                    text = await asyncio.to_thread(undo_file_change, number)
+                    done.append(number)
+                    note = f"[The user pressed Undo in the program. {text}]"
+                    self._put_back.setdefault(chats[number], []).append(note)
+            finally:
+                if done:
+                    log.info("The user undid %d changes to files", len(done))
+                    await self.broadcast({"type": "undone", "changes": done})
+
+    # Messages that wait
+
+    def _queue(self) -> list[dict[str, Any]]:
+        def names(message: Message) -> list[str]:
+            rows = map(self.store.file, message.files)
+            return [row["name"] for row in rows if row]
+
+        return [
+            {"id": message.id, "text": message.text[:200], "files": names(message),
+             "conversation": message.conversation, "held": message.held,
+             "on_phone": message.on_phone}
+            for message in self._waiting
+        ]
+
+    def _show_queue(self) -> None:
+        self.start_work(self.broadcast({"type": "queue", "items": self._queue()}))
+
+    def _start_next(self) -> None:
+        if self.busy:
+            return
+        message = next((item for item in self._waiting if not item.held), None)
+        if message is None:
+            return
+        self._waiting.remove(message)
+        try:
+            self._start(message)
+        except AgentError as exc:
+            self.hold()
+            text = f"A waiting message could not be sent. {exc}"
+            self.start_work(self.broadcast({"type": "notice", "text": text, "all": True}))
+        self._show_queue()
+
+    def hold(self) -> None:
+        """After a stop or a problem, the next messages may no longer be what is wanted."""
+        for message in self._waiting:
+            message.held = True
+        if self._waiting:
+            self._show_queue()
+
+    def go_on(self) -> None:
+        for message in self._waiting:
+            message.held = False
+        self._show_queue()
+        self._start_next()
+
+    def drop(self, unwanted: Callable[[Message], bool]) -> None:
+        """Remove messages that wait, and what only they needed."""
+        dropped = [message for message in self._waiting if unwanted(message)]
+        if not dropped:
+            return
+        self._waiting = [item for item in self._waiting if item not in dropped]
+        for message in dropped:
+            for identifier in message.files:
+                self.forget_file(identifier)
+        used = {item.conversation for item in (self.current, *self._waiting) if item}
+        for conversation in {message.conversation for message in dropped} - used:
+            if not self.store.messages(conversation):  # It was opened for the message
+                self.delete_conversation(conversation)
+        self._show_queue()
+
+    def forget_devices(self, devices: list[str]) -> None:
+        """What a removed phone asked for must not go on without it."""
+        self.drop(lambda message: message.device in devices)
+        if self.current and self.current.device in devices:
+            self.stop()
+
+    def rename_device(self, old: str, new: str) -> None:
+        """The same phone was paired again."""
+        for message in (self.current, *self._waiting):
+            if message and message.device == old:
+                message.device = new
 
     # Files
 
@@ -408,7 +666,7 @@ class Service:
         """Start scheduled tasks when their time comes, one at a time."""
         while True:
             try:
-                if not self.busy and self.recording == "off":
+                if not self.occupied and self.recording == "off":
                     await self.start_scheduled()
             except Exception:
                 log.exception("A scheduled task could not start")
@@ -425,13 +683,15 @@ class Service:
             self.store.add_message(chat, {"role": "assistant", "content": text})
             text = f"{text} Task: {item['task'][:200]}"
         else:
-            self.start_chat(item["task"], None, SCHEDULED_NOTE)
+            self.send(item["task"], None, SCHEDULED_NOTE)
             text = f"Scheduled task started: {item['task'][:200]}"
         await self.broadcast({"type": "notice", "text": text})
 
     def stop(self) -> None:
+        self.hold()
         self.agent.stop()
         self._record_action = "cancel"
+        self.start_work(self.broadcast({"type": "silence"}))  # No more reading aloud
 
     # Voice
 
@@ -447,11 +707,14 @@ class Service:
             raise AgentError("Already listening.")
         self.recording = "listening"
         self._record_action = ""
-        recorder = Recorder()
+        recorder = Recorder(wait_seconds=WAKE_WAIT_SECONDS) if self._woken else Recorder()
+        self._woken = False
         try:
+            await self._apply_wake()
             await asyncio.to_thread(recorder.start)
         except BaseException:
             self.recording = "off"
+            self.update_wake()
             raise
         self.start_work(self._listen(recorder, conversation, files))
 
@@ -492,9 +755,55 @@ class Service:
             await self._set_recording("off", not (text or failed or cancelled))
         if text:
             try:
-                self.start_chat(text, conversation, note, files=files)
+                self.send(text, conversation, note, files=files)
             except AgentError as exc:
                 await self.broadcast({"type": "notice", "text": str(exc)})
+        self.update_wake()
+
+    # "Hey OpenFall". The microphone is on only while nothing else happens.
+
+    def update_wake(self) -> None:
+        self._loop = asyncio.get_running_loop()
+        self.start_work(self._apply_wake())
+
+    async def _apply_wake(self) -> None:
+        async with self._wake_lock:
+            if not self.settings.wake_word:
+                change = self.wake.turn_off
+            elif self.busy or self.recording != "off":
+                change = self.wake.stop  # Some systems share no microphone
+            else:
+                change = self.wake.start
+            await asyncio.to_thread(change)
+
+    def _wake_changed(self) -> None:
+        """Called on another thread, while the speech model is prepared."""
+        def tell() -> None:
+            self.start_work(self.broadcast({"type": "wake_note", "text": self.wake.note}))
+            self.update_wake()
+
+        self._loop.call_soon_threadsafe(tell)
+
+    def _heard_wake(self) -> None:
+        self._loop.call_soon_threadsafe(lambda: self.start_work(self._wake_up()))
+
+    async def _wake_up(self) -> None:
+        """The interface starts to listen, because it knows which chat is open."""
+        if self.busy or self.recording != "off":
+            return
+        log.info("Heard the wake word")
+        await asyncio.to_thread(play, chime())
+        if not self._pages:  # On Linux the browser may be closed
+            await asyncio.to_thread(self.window.show)
+            deadline = time.monotonic() + PAGE_SECONDS
+            while not self._pages and time.monotonic() < deadline:
+                await asyncio.sleep(0.1)
+        self._woken = True
+        await self.broadcast({"type": "wake"})
+        await asyncio.sleep(WAKE_WAIT_SECONDS)
+        self._woken = False
+        if self.recording == "off":  # The page did not take over
+            self.update_wake()
 
     # Settings
 
@@ -523,6 +832,8 @@ class Service:
             "can_pin": self.window.can_pin,
             "phone": self.remote.available,
             "shortcut_problem": hotkey.problem,
+            "autostart": autostart.is_on(),
+            "wake_note": self.wake.note,
             "update": self.updater.state(),
         }
 
@@ -556,6 +867,8 @@ class Service:
         self.start_work(self._tell_window(self.window.pin, settings.keep_on_top))
         engines.forget()
         self.start_work(self._show_speed())
+        self.wake.try_again()
+        self.update_wake()
         if self.remote.available:
             self.start_work(self.apply_phone_access())
 
@@ -592,7 +905,7 @@ class Service:
         task = self.agent.task
         if task is None:
             raise HTTPException(401, "No task is running")
-        return await mcp.answer(message, self.registry, task.call)
+        return await mcp.answer(message, task.registry, task.call)
 
 
 async def _keep_alive(work: Any) -> AsyncIterator[str]:
@@ -643,9 +956,10 @@ def create_app(service: Service) -> FastAPI:
         """The browser comes back here. It has no token, so the state is checked instead."""
         try:
             await service.free_connected(code, state)
-            text, status = "The free AI is connected. You can close this page.", 200
+            text = "The free AI is connected. You can close this page."
+            text, status = words.translate(text, service.settings), 200
         except AgentError as exc:
-            text, status = str(exc), 409
+            text, status = words.translate(str(exc), service.settings), 409
         return Response(text, status, media_type="text/plain; charset=utf-8")
 
     @app.websocket("/ws")
@@ -682,6 +996,11 @@ def create_app(service: Service) -> FastAPI:
     @app.put("/api/settings", dependencies=private)
     async def settings(body: Settings):
         service.update_settings(body)
+        return service.state()
+
+    @app.put("/api/autostart", dependencies=private)
+    async def start_with_computer(body: SwitchBody):
+        autostart.turn(body.on)
         return service.state()
 
     @app.get("/api/engine", dependencies=private)
@@ -722,8 +1041,9 @@ def create_app(service: Service) -> FastAPI:
     @app.post("/api/update", dependencies=private)
     async def install_update():
         service.updater.require_update()
-        # Start again with the options this copy was started with
-        service.start_work(service.updater.install(sys.argv[1:], service.quit))
+        # Start again with the options this copy was started with, but show the window
+        options = [option for option in sys.argv[1:] if option != autostart.HIDDEN]
+        service.start_work(service.updater.install(options, service.quit))
         return {"ok": True}
 
     @app.put("/api/keys/{provider}", dependencies=private)
@@ -748,8 +1068,22 @@ def create_app(service: Service) -> FastAPI:
 
     @app.post("/api/chat", dependencies=private)
     async def chat(body: ChatBody):
-        chat = service.start_chat(body.text, body.conversation, files=body.files)
-        return {"conversation": chat}
+        return service.send(body.text, body.conversation, files=body.files)
+
+    @app.post("/api/changes/undo", dependencies=private)
+    async def undo(body: UndoBody):
+        await service.undo(body.changes)
+        return {"ok": True}
+
+    @app.post("/api/queue/continue", dependencies=private)
+    async def continue_queue():
+        service.go_on()
+        return {"ok": True}
+
+    @app.delete("/api/queue/{identifier}", dependencies=private)
+    async def remove_waiting(identifier: str):
+        service.drop(lambda message: message.id == identifier)
+        return {"ok": True}
 
     @app.post("/api/files", dependencies=private)
     async def attach(request: Request, x_file_name: str = Header("file")):
@@ -806,20 +1140,29 @@ def create_app(service: Service) -> FastAPI:
         service.update_settings(on)
         return {"ok": True}
 
-    @app.post("/api/phone/disconnect", dependencies=private)
-    async def disconnect_phones():
-        await service.remote.disconnect()
+    @app.delete("/api/phone/devices/{identifier}", dependencies=private)
+    async def remove_device(identifier: str):
+        await service.remote.remove([identifier])
+        return {"ok": True}
+
+    @app.delete("/api/phone/devices", dependencies=private)
+    async def remove_all_devices():
+        await service.remote.remove([item.id for item in service.remote.devices.all])
         return {"ok": True}
 
     @app.post("/api/flyout", dependencies=private)
-    async def flyout(body: FlyoutBody):
+    async def flyout(body: SwitchBody):
         await asyncio.to_thread(service.window.set_flyout, body.on)
-        return {"ok": True}
+        return {"on": service.window.flyout}
 
     @app.post("/api/flyout/drag", dependencies=private)
     async def drag_flyout():
         await asyncio.to_thread(service.window.drag)
         return {"ok": True}
+
+    @app.get("/api/search", dependencies=private)
+    async def search(text: str = Query(max_length=200)):
+        return await asyncio.to_thread(service.store.search, text)
 
     @app.get("/api/conversations/{conversation}", dependencies=private)
     async def conversation_items(conversation: int):
@@ -829,8 +1172,33 @@ def create_app(service: Service) -> FastAPI:
     async def delete_conversation(conversation: int):
         if service.busy:
             raise AgentError("Wait for the current task to finish first.")
+        service.drop(lambda message: message.conversation == conversation)
         service.delete_conversation(conversation)
         return {"ok": True}
+
+    # Other MCP servers. Only this computer can add one, because it runs a program here.
+
+    def servers() -> list[dict[str, Any]]:
+        return [item.describe() for item in service.connections.all]
+
+    @app.get("/api/servers", dependencies=private)
+    async def list_servers():
+        return servers()
+
+    @app.post("/api/servers", dependencies=private)
+    async def add_server(body: ServerBody):
+        await service.connections.add(body.name, body.source, body.secrets)
+        return servers()
+
+    @app.post("/api/servers/{identifier}/retry", dependencies=private)
+    async def retry_server(identifier: str):
+        service.connections.get(identifier).start()
+        return servers()
+
+    @app.delete("/api/servers/{identifier}", dependencies=private)
+    async def remove_server(identifier: str):
+        await service.connections.remove(identifier)
+        return servers()
 
     @app.get("/api/schedules", dependencies=private)
     async def schedules():
@@ -888,12 +1256,17 @@ class LocalServer:
             ]
             if self.service.remote.available:
                 await self.service.apply_phone_access()
+            self.service.update_wake()
+            self.service.start_work(self.service.connections.start())
             try:
                 await self._server.serve(sockets=[self._socket])
             finally:
                 for task in background:
                     task.cancel()
+                self.service.wake.stop()
+                await self.service.connections.close()
                 await self.service.remote.stop()
+                self.service.drop(lambda message: True)  # The queue ends with the program
 
         asyncio.run(serve())
 
@@ -920,3 +1293,4 @@ class LocalServer:
         self._server.should_exit = True
         self._thread.join(5)
         self.service.registry.close()
+        self.service.handset.registry.close()
