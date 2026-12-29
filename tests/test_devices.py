@@ -11,6 +11,7 @@ from types import SimpleNamespace
 
 import httpx
 import pytest
+from fastapi import WebSocketDisconnect
 from keyring.errors import KeyringError
 from playwright.sync_api import Error as BrowserError
 from playwright.sync_api import sync_playwright
@@ -21,6 +22,7 @@ from openfall import remote as phone_module
 from openfall.core import devices
 from openfall.core.config import data_dir
 from openfall.core.devices import DeviceStore, device_name
+from openfall.core.registry import ToolError
 from openfall.server import LocalServer, Service
 from tests.test_phone import Phone, on_loop, pair, phone  # noqa: F401
 from tests.test_server import request, server, wait_for  # noqa: F401
@@ -442,3 +444,30 @@ def test_an_old_tab_finds_the_restarted_computer(server, notes, browser):  # noq
     finally:
         on_loop(again, link.stop())
         again.close()
+
+
+class Leaving:
+    """The connection of a phone that goes away in the moment it is used."""
+
+    async def close(self, *_):
+        raise WebSocketDisconnect(1006)
+
+    async def send_json(self, _):
+        raise WebSocketDisconnect(1006)
+
+
+def test_a_phone_that_leaves_in_the_same_moment_stops_nothing(phone, server):  # noqa: F811
+    pair(phone)
+    link, handset = server.service.remote, server.service.handset
+    [device] = link.devices.all
+    leaving = Leaving()
+    handset.connect(device.id, leaving)
+    handset.begin(device.id)
+    with pytest.raises(ToolError, match="connection to the phone was lost"):
+        on_loop(server, handset.do("screen"))
+    link._sockets[leaving] = device.id
+    on_loop(server, link.remove([device.id]))
+    assert not link.devices.all
+    on_loop(server, link.stop())
+    assert not link.state()["on"]
+    link._sockets.clear()

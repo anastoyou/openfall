@@ -21,7 +21,7 @@ from collections.abc import Awaitable, Callable
 from typing import Annotated, Any, Literal
 from urllib.parse import urlparse
 
-from fastapi import WebSocket
+from fastapi import WebSocket, WebSocketDisconnect
 from PIL import Image
 from pydantic import BaseModel, Field
 
@@ -286,7 +286,7 @@ class Handset:
                     "The phone did not answer. The action may still have taken effect, so "
                     "check with phone_screen."
                 ) from None
-            except (RuntimeError, OSError) as exc:
+            except (RuntimeError, OSError, WebSocketDisconnect) as exc:
                 raise ToolError(
                     "The connection to the phone was lost for a moment. Check with "
                     "phone_screen before you go on."

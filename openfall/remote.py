@@ -23,7 +23,16 @@ from typing import TYPE_CHECKING, Annotated, Any, Literal
 import httpx
 import segno
 import uvicorn
-from fastapi import Depends, FastAPI, Header, HTTPException, Query, Request, WebSocket
+from fastapi import (
+    Depends,
+    FastAPI,
+    Header,
+    HTTPException,
+    Query,
+    Request,
+    WebSocket,
+    WebSocketDisconnect,
+)
 from fastapi.responses import FileResponse, JSONResponse, Response
 from pydantic import BaseModel, Field
 from starlette.middleware.trustedhost import TrustedHostMiddleware
@@ -301,8 +310,8 @@ class RemoteLink:
         async def close(connection: WebSocket) -> None:
             try:  # A phone without a signal would not answer for a long time.
                 await asyncio.wait_for(connection.close(reason), CLOSE_SECONDS)
-            except (TimeoutError, RuntimeError):
-                pass
+            except (TimeoutError, RuntimeError, WebSocketDisconnect):
+                pass  # It may also have left in this moment
 
         await asyncio.gather(*map(close, connections))
 
