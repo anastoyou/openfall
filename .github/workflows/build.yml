@@ -160,7 +160,9 @@ jobs:
         if: ${{ !cancelled() }}
         run: bash .github/show-log.sh "${{ job.status }}"
       - uses: actions/upload-artifact@v7
-        with:
+        id: upload
+        continue-on-error: true
+        with: &package
           name: ${{ matrix.name }}
           path: |
             dist/*.exe
@@ -170,6 +172,14 @@ jobs:
             dist/*.tar.gz
           compression-level: 0
           if-no-files-found: error
+          overwrite: true
+      # A machine that lost its network for a moment would hold up the whole release
+      - name: Try the upload again
+        if: steps.upload.outcome == 'failure'
+        run: sleep 60
+      - uses: actions/upload-artifact@v7
+        if: steps.upload.outcome == 'failure'
+        with: *package
 
   android:
     runs-on: ubuntu-24.04
