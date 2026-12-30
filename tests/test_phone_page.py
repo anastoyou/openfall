@@ -373,6 +373,7 @@ def test_the_computer_has_a_new_address(  # noqa: F811
         choices = page.evaluate("[localStorage.speak, localStorage.language].join()")
         assert choices == ("," if refuses else "yes,ar-SA")
     finally:
+        context.unroute_all(behavior="wait")  # The page may still load files for its copy
         context.close()
         on_loop(again, link.stop())
         again.close()
