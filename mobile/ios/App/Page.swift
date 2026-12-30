@@ -14,6 +14,7 @@ final class Page: NSObject, ObservableObject {
     static var listenAtStart = false
 
     @Published var message: String?
+    @Published var canScan = false
     @Published var canRetry = false
     @Published var isScanning = false
     @Published var saved: SavedFile?
@@ -23,9 +24,12 @@ final class Page: NSObject, ObservableObject {
     private var address = ""
     private var link = ""
     private var isReady = false
-    private var tries = 0
+    private var isLost = false  // No answer for so long that scanning is offered, too
+    private var wasAway = false
+    private var round = 0  // Counts the loads, so that only the newest one goes on
+    private var patience: Task<Void, Never>?
     private var destinations: [ObjectIdentifier: URL] = [:]
-    private static let mostTries = 6
+    private static let lostSeconds = 60  // As in web/phone.js
 
     override init() {
         let settings = WKWebViewConfiguration()
@@ -73,32 +77,63 @@ final class Page: NSObject, ObservableObject {
     func scanned(_ text: String) {
         guard Page.isLink(text) else {
             message = "That is not an OpenFall QR code. On your computer, open OpenFall and choose Phone & remote."
-            canRetry = false
+            canScan = true
+            canRetry = Pairing.load() != nil
             return
         }
-        tries = 0
-        load(text)
+        begin(text)
     }
 
     func open() {
         guard let pairing = Pairing.load() else {
             message = "On your computer, open OpenFall, choose Phone & remote, then scan the QR code."
+            canScan = true
             canRetry = false
             return
         }
-        tries = 0
-        load(pairing.address + "/")
+        begin(pairing.address + "/")
+    }
+
+    func left() {
+        wasAway = true
     }
 
     func returned() {
-        if message != nil && canRetry {
+        if isLost && wasAway && !isScanning {
             open()
         }
+        wasAway = false
         listenIfAsked()
     }
 
+    /// This phone is paired, so at first it only waits. Scanning is offered much later.
+    private func begin(_ link: String) {
+        isLost = false
+        message = "Connecting to your computer…"
+        canScan = false
+        canRetry = false
+        patience?.cancel()
+        patience = Task { [weak self] in
+            try? await Task.sleep(for: .seconds(Page.lostSeconds))
+            guard !Task.isCancelled else { return }
+            self?.offerScan()
+        }
+        load(link)
+    }
+
+    private func offerScan() {
+        guard !isReady else { return }
+        isLost = true
+        message = "Your computer did not answer. Check that it is on and OpenFall is running. This app goes on "
+            + "trying. After a restart it can take ten minutes until it finds the computer, or scan the new QR code."
+        canScan = true
+        canRetry = true
+    }
+
+    /// From the QR code, or from the page, which adds what the user chose, such as &speak=yes
     private static func isLink(_ text: String) -> Bool {
-        text.range(of: #"^https://[a-z0-9-]+\.trycloudflare\.com/#[A-Za-z0-9_-]{20,100}$"#,
+        text.range(of: #"^https://[a-z0-9-]+\.trycloudflare\.com/#[A-Za-z0-9_-]{20,100}"#
+                       + #"(?:&[a-z]{1,20}=[A-Za-z0-9_-]{1,20}){0,9}$"#,
                    options: .regularExpression) != nil
     }
 
@@ -112,32 +147,25 @@ final class Page: NSObject, ObservableObject {
         self.link = link
         address = Page.origin(url)
         isReady = false
-        message = "Connecting to your computer…"
-        canRetry = false
+        round += 1
         web.load(URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 15))
     }
 
     /// The computer is not there. It may have restarted, so look for its new address.
     private func failed() {
         guard !isReady else { return }
-        tries += 1
-        let isLast = tries >= Page.mostTries
-        let failedLink = link
+        let failedRound = round
         Task {
-            guard failedLink == link else { return }
-            if let pairing = Pairing.load(), !pairing.token.isEmpty,
-               let link = await Computer.newLink(pairing) {
-                load(link)
+            let pairing = Pairing.load()
+            if let pairing, !pairing.token.isEmpty, let link = await Computer.newLink(pairing) {
+                if failedRound == round { load(link) }
                 return
             }
-            if isLast {
-                message = "Your computer did not answer. Check that it is on and OpenFall is running. After a "
-                    + "restart it can take ten minutes until this phone finds it, or scan the new QR code."
-                canRetry = true
-                return
-            }
-            try? await Task.sleep(for: .seconds(3))
-            if !isReady {
+            try? await Task.sleep(for: .seconds(isLost ? 10 : 3))
+            guard failedRound == round, !isReady else { return }
+            if isLost, let pairing {
+                load(pairing.address + "/")  // A code that was scanned has ended
+            } else {
                 load(link)
             }
         }
@@ -206,7 +234,7 @@ extension Page: WKNavigationDelegate {
         if url.scheme == "openfall" {
             isScanning = true
         } else if Page.isLink(url.absoluteString), action.targetFrame?.isMainFrame ?? true {
-            load(url.absoluteString)
+            begin(url.absoluteString)
         } else if url.scheme == "https", action.navigationType == .linkActivated {
             UIApplication.shared.open(url)
         }
@@ -228,7 +256,8 @@ extension Page: WKNavigationDelegate {
     func webView(_ web: WKWebView, didFinish navigation: WKNavigation!) {
         guard Page.origin(web.url) == address else { return }
         isReady = true
-        tries = 0
+        isLost = false
+        patience?.cancel()
         message = nil
         listenIfAsked()
     }

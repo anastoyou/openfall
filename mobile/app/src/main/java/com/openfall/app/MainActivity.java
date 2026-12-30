@@ -15,6 +15,7 @@ import android.os.Bundle;
 import android.os.Environment;
 import android.os.Handler;
 import android.os.Looper;
+import android.os.SystemClock;
 import android.provider.Settings;
 import android.view.Gravity;
 import android.view.View;
@@ -32,6 +33,7 @@ import android.webkit.WebViewClient;
 import android.widget.Button;
 import android.widget.FrameLayout;
 import android.widget.LinearLayout;
+import android.widget.ProgressBar;
 import android.widget.TextView;
 import android.widget.Toast;
 
@@ -58,21 +60,23 @@ public class MainActivity extends Activity implements Bridge.Host {
     private static final int FILES = 2;
     private static final int ASSISTANT = 3;
     private static final int OVERLAY = 4;
-    private static final int RETRIES = 6;
     static boolean isOpen;  // On the screen now
     private static final int RETRY_MS = 2500;
+    private static final int RETRY_LATER_MS = 10_000;
+    private static final int LOST_MS = 60_000;  // As in web/phone.js
 
     private final Handler handler = new Handler(Looper.getMainLooper());
     private WebView web;
     private Bridge bridge;
     private LinearLayout start;
     private TextView message;
+    private ProgressBar busy;
     private Button scan;
     private Button retry;
     private String target = "";
-    private int failures;
     private boolean failed;
-    private boolean gaveUp;
+    private boolean lost;  // No answer for so long that scanning is offered, too
+    private long leftAt;
     private String shared = "";  // Text from the share menu of another app
     private PermissionRequest waitingForMicrophone;
     private ValueCallback<Uri[]> waitingForFiles;
@@ -139,6 +143,10 @@ public class MainActivity extends Activity implements Bridge.Host {
         message.setMaxWidth(dp(320));
         box.addView(message, wrap(12));
 
+        busy = new ProgressBar(this);
+        busy.setIndeterminateTintList(ColorStateList.valueOf(getColor(R.color.accent)));
+        box.addView(busy, wrap(24));
+
         scan = new Button(this);
         scan.setText(R.string.scan);
         scan.setAllCaps(false);
@@ -179,8 +187,17 @@ public class MainActivity extends Activity implements Bridge.Host {
         });
     }
 
+    private void showConnecting() {
+        message.setText(R.string.connecting);
+        busy.setVisibility(View.VISIBLE);
+        scan.setVisibility(View.GONE);
+        retry.setVisibility(View.GONE);
+        start.setVisibility(View.VISIBLE);
+    }
+
     private void showStart(int text, boolean canRetry) {
         message.setText(text);
+        busy.setVisibility(View.GONE);
         scan.setVisibility(View.VISIBLE);
         retry.setVisibility(canRetry ? View.VISIBLE : View.GONE);
         start.setVisibility(View.VISIBLE);
@@ -216,23 +233,27 @@ public class MainActivity extends Activity implements Bridge.Host {
             if (Choices.CODE.matcher(code.getContents()).matches()) {
                 open(code.getContents());
             } else {
-                showStart(R.string.other_code, false);
+                showStart(R.string.other_code, !Choices.address(this).isEmpty());
             }
         } else if (start.getVisibility() == View.VISIBLE && !target.isEmpty()) {
             open(target);  // Nothing was scanned, so go on trying
+            offerScan();
         }
     }
 
+    /** This phone is paired, so at first it only waits. Scanning is offered much later. */
     private void open(String address) {
-        failures = 0;
-        gaveUp = false;
+        handler.removeCallbacksAndMessages(null);
+        lost = false;
         target = address;
-        boolean isNew = address.contains("#");
-        message.setText(R.string.connecting);
-        scan.setVisibility(isNew ? View.GONE : View.VISIBLE);
-        retry.setVisibility(View.GONE);
-        start.setVisibility(View.VISIBLE);
+        showConnecting();
+        handler.postDelayed(this::offerScan, LOST_MS);
         load();
+    }
+
+    private void offerScan() {
+        lost = true;
+        showStart(R.string.no_answer, true);
     }
 
     private void load() {
@@ -246,14 +267,17 @@ public class MainActivity extends Activity implements Bridge.Host {
         if (failed) {
             return;
         }
+        if (start.getVisibility() != View.VISIBLE) {
+            open(target);  // A page that was there before
+            return;
+        }
         failed = true;
-        start.setVisibility(View.VISIBLE);
-        failures++;
-        if (failures < RETRIES) {
-            handler.postDelayed(this::load, RETRY_MS);
-        } else {
-            gaveUp = true;
-            showStart(R.string.no_answer, true);
+        String saved = Choices.address(this);
+        if (lost && target.contains("#") && !saved.isEmpty()) {
+            target = saved;  // The code has ended, but the page from before can find the way
+        }
+        if (isOpen) {  // Otherwise it goes on in onResume
+            handler.postDelayed(this::load, lost ? RETRY_LATER_MS : RETRY_MS);
         }
     }
 
@@ -303,6 +327,8 @@ public class MainActivity extends Activity implements Bridge.Host {
             if (failed || !isComputer(Uri.parse(url))) {
                 return;
             }
+            handler.removeCallbacksAndMessages(null);
+            lost = false;
             // The code after # works only once. The page keeps its own access from here.
             target = Choices.origin(Uri.parse(url));
             Choices.setAddress(MainActivity.this, target);
@@ -471,6 +497,7 @@ public class MainActivity extends Activity implements Bridge.Host {
     @Override
     protected void onPause() {
         isOpen = false;
+        leftAt = SystemClock.elapsedRealtime();
         super.onPause();
     }
 
@@ -478,13 +505,25 @@ public class MainActivity extends Activity implements Bridge.Host {
     protected void onResume() {
         super.onResume();
         isOpen = true;
-        if (gaveUp) {
-            open(Choices.address(this));  // The computer may be reachable again
+        if (start.getVisibility() == View.VISIBLE && !target.isEmpty() && (failed || lost)) {
+            goOnTrying();
         } else if (!target.contains("#") && !Choices.address(this).equals(target)) {
             open(Choices.address(this));  // The small window has found the new address
         }
         if (Choices.isOn(this, Choices.ASSISTANT)) {
             AssistantService.turnOn(this);
+        }
+    }
+
+    private void goOnTrying() {
+        boolean isShort = SystemClock.elapsedRealtime() - leftAt < LOST_MS;
+        if (!lost || !isShort) {
+            // The computer may be reachable again. A code does not last that long.
+            String saved = Choices.address(this);
+            open(isShort || saved.isEmpty() ? target : saved);
+        } else if (failed) {
+            handler.removeCallbacksAndMessages(null);
+            load();
         }
     }
 

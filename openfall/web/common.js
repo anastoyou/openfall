@@ -298,6 +298,9 @@ function finishWork(outcome = 'Finished') {
 
 function addStep(item) {
   const box = openWork();
+  // A chat that was opened just now may show the step already
+  const known = [...box.querySelectorAll('.step.running')].find(step => step.dataset.call === item.id);
+  if (known) return known;
   // The AI went on after a step that did not work.
   box.querySelectorAll('.step.retry').forEach(step => {
     step.firstChild.textContent = '↻ ' + t('{step} – tried another way', {step: step.dataset.label});
@@ -328,7 +331,8 @@ const hasPaused = item => item.type === 'reply' && /^I paused after \d+ steps\./
 // Keeps the line up to date. True when the item is inside it and needs no message.
 function trackWork(item) {
   if (item.type === 'tool') {
-    finishStep(addStep(item), item);
+    const step = addStep(item);
+    if (!item.running) finishStep(step, item);
     return true;
   }
   if (item.type === 'progress') {  // What the AI said between two steps

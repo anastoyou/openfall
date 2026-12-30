@@ -188,9 +188,13 @@ def describe_change(row: dict[str, Any]) -> dict[str, Any]:
 
 def history_items(
     messages: list[dict[str, Any]], files: list[dict[str, Any]] = (),
-    changes: list[dict[str, Any]] = (),
+    changes: list[dict[str, Any]] = (), running: bool = False,
 ) -> list[dict[str, Any]]:
-    """Turn stored messages into what the interface shows."""
+    """Turn stored messages into what the interface shows.
+
+    While the task is running, the first step without a result is the current one. Steps
+    after it have not begun, and are announced when they do.
+    """
     changed = {row["call"]: describe_change(row) for row in changes}
     task: list[dict[str, Any]] = []  # What the task changed. This is shown after its reply
 
@@ -203,6 +207,7 @@ def history_items(
     sent = {row["call"]: describe(row) for row in files if row["call"]}
     results = {m["tool_call_id"]: m["content"] for m in messages if m["role"] == "tool"}
     items: list[dict[str, Any]] = []
+    last = next((m for m in reversed(messages) if m["role"] != "tool"), None)
     for message in messages:
         if message["role"] == "user":
             end_task()
@@ -215,6 +220,7 @@ def history_items(
                 kind = "progress" if calls else "reply"
                 items.append({"type": kind, "text": message["content"]})
             for call in calls:
+                current = running and message is last and call["id"] not in results
                 result = results.get(call["id"], "Error: Interrupted")
                 items.append(
                     {
@@ -224,8 +230,11 @@ def history_items(
                         "arguments": json.loads(call["function"]["arguments"] or "{}"),
                         "ok": not result.startswith("Error: "),
                         "summary": result[:500],
+                        **({"running": True} if current else {}),
                     }
                 )
+                if current:
+                    break
                 if call["id"] in sent:
                     items.append({"type": "file", "file": sent[call["id"]]})
                 if call["id"] in changed:
@@ -338,6 +347,7 @@ class Service:
                 {
                     "type": "status",
                     "busy": self.busy,
+                    "running": self.current.conversation if self.current else None,
                     "recording": self.recording,
                     "approvals": [event for _, event in self._pending.values()],
                     "queue": self._queue(),
@@ -406,7 +416,8 @@ class Service:
             raise HTTPException(404, "That chat no longer exists")
         files = self.store.files(conversation)
         changes = self.store.changes(conversation)
-        return history_items(self.store.messages(conversation), files, changes)
+        running = self.busy and self.current.conversation == conversation
+        return history_items(self.store.messages(conversation), files, changes, running)
 
     def send(
         self,

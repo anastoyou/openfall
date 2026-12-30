@@ -1,8 +1,14 @@
 package com.openfall.app;
 
+import android.content.ActivityNotFoundException;
+import android.content.ComponentName;
 import android.content.Context;
 import android.content.Intent;
+import android.content.pm.PackageInstaller;
+import android.content.pm.PackageManager;
+import android.net.Uri;
 import android.os.Build;
+import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
 import android.provider.Settings;
@@ -14,6 +20,8 @@ import org.json.JSONArray;
 import org.json.JSONException;
 import org.json.JSONObject;
 
+import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.Collections;
 import java.util.List;
 import java.util.Locale;
@@ -30,6 +38,13 @@ final class Bridge implements Speech.Ear {
         /** Ask Android for what is still missing: microphone, notifications, other apps. */
         void askPermissions();
     }
+
+    // Samsung keeps the switches of installed apps on a page of their own. This opens it, but it
+    // is not documented, so the usual page has to do where it is missing.
+    private static final String SAMSUNG_PAGE = "com.samsung.accessibility.installed_service";
+    // How Android's settings are told which row to scroll to and highlight
+    private static final String ROW = ":settings:fragment_args_key";
+    private static final String ROW_OF_PAGE = ":settings:show_fragment_args";
 
     // Touched by the main thread only
     private static final Set<Bridge> OPEN = Collections.newSetFromMap(new WeakHashMap<>());
@@ -86,7 +101,28 @@ final class Bridge implements Speech.Ear {
         });
     }
 
+    private static boolean isSamsung() {
+        return "samsung".equalsIgnoreCase(Build.MANUFACTURER);
+    }
+
+    /**
+     * Since version 13, Android first blocks the switch for apps that are not from a store. An
+     * app cannot ask whether that is so now, only how it was installed.
+     */
+    private boolean mayBeRestricted() {
+        if (Build.VERSION.SDK_INT < 33) {
+            return false;
+        }
+        try {
+            return context.getPackageManager().getInstallSourceInfo(context.getPackageName())
+                    .getPackageSource() != PackageInstaller.PACKAGE_SOURCE_STORE;
+        } catch (PackageManager.NameNotFoundException impossible) {
+            return true;
+        }
+    }
+
     private JSONObject describe() {
+        // Only for the page of an older OpenFall, which has no guide
         String help = ControlService.isOn() || Build.VERSION.SDK_INT < 33 ? ""
                 : "If Android calls the setting restricted, open the app info of OpenFall in "
                 + "the phone’s settings, choose the three dots, then “Allow restricted "
@@ -95,6 +131,9 @@ final class Bridge implements Speech.Ear {
             return new JSONObject().put("popup", host == null)
                     .put("can_control", true)
                     .put("control", ControlService.isOn())
+                    .put("control_name", context.getString(R.string.control_label))
+                    .put("samsung", isSamsung())
+                    .put("restricted", mayBeRestricted())
                     .put("assistant", AssistantService.isOn())
                     .put("wake", Choices.isOn(context, Choices.WAKE) && AssistantService.isOn())
                     .put("wake_note", WakeWord.note)
@@ -156,22 +195,59 @@ final class Bridge implements Speech.Ear {
     @JavascriptInterface
     public void ask(String what) {
         main.post(() -> {
-            Intent intent;
             switch (what) {
                 case "control":
-                    intent = new Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS);
-                    Toast.makeText(context, ControlService.isOn() ? R.string.control_off
-                            : R.string.control_on, Toast.LENGTH_LONG).show();
+                    openControl();
+                    break;
+                case "info":
+                    openSettings(R.string.restricted_hint,
+                            new Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                                    Uri.parse("package:" + context.getPackageName())));
                     break;
                 default:
-                    intent = new Intent(context, MainActivity.class);
+                    context.startActivity(new Intent(context, MainActivity.class)
+                            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
                     break;
             }
-            context.startActivity(intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
             if (host == null) {
                 AssistantService.closePopup();
             }
         });
+    }
+
+    /**
+     * As near to our own switch as an app may go. The page with only that switch needs a
+     * permission that Android gives to its own apps alone.
+     */
+    private void openControl() {
+        String row = new ComponentName(context, ControlService.class).flattenToString();
+        Bundle page = new Bundle();
+        page.putString(ROW, row);
+        Intent list = new Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)
+                .putExtra(ROW, row).putExtra(ROW_OF_PAGE, page);
+        int hint = ControlService.isOn() ? R.string.control_off : R.string.control_on;
+        if (isSamsung()) {
+            openSettings(hint, new Intent(SAMSUNG_PAGE), list);
+        } else {
+            openSettings(hint, list);
+        }
+    }
+
+    /** The first of these pages that this phone has, or else the start of its settings. */
+    private void openSettings(int hint, Intent... pages) {
+        List<Intent> all = new ArrayList<>(Arrays.asList(pages));
+        all.add(new Intent(Settings.ACTION_SETTINGS));
+        for (Intent page : all) {
+            // Without the second flag, settings that are open already would stay where they are
+            page.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TASK);
+            try {
+                context.startActivity(page);
+                Toast.makeText(context, hint, Toast.LENGTH_LONG).show();
+                return;
+            } catch (ActivityNotFoundException | SecurityException notForUs) {
+                // The next one
+            }
+        }
     }
 
     @JavascriptInterface

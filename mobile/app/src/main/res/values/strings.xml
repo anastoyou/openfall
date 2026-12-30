@@ -14,7 +14,7 @@
     <string name="connect_first">First connect OpenFall to your computer. Open the app and scan the QR code.</string>
     <string name="connecting">Connecting to your computer…</string>
     <string name="no_answer_popup">Your computer did not answer. Check that it is on and OpenFall is running, then open this window again.</string>
-    <string name="no_answer">Your computer did not answer. Check that it is on and OpenFall is running. If OpenFall was restarted, scan its new QR code.</string>
+    <string name="no_answer">Your computer did not answer. Check that it is on and OpenFall is running. This app goes on trying. After a restart it can take ten minutes until it finds the computer, or scan the new QR code.</string>
     <string name="start">On your computer, open OpenFall, choose Phone &amp; remote, then scan the QR code.</string>
     <string name="other_code">That is not an OpenFall QR code. On your computer, open OpenFall and choose Phone &amp; remote.</string>
     <string name="scan">Scan the QR code</string>
@@ -24,6 +24,7 @@
     <string name="overlay">Choose OpenFall and allow it to show over other apps, then come back.</string>
     <string name="control_on">Choose OpenFall and turn it on.</string>
     <string name="control_off">Choose OpenFall and turn it off.</string>
+    <string name="restricted_hint">Tap the three dots at the top, then “Allow restricted settings”.</string>
     <string name="control_label">OpenFall: control this phone</string>
     <string name="control_summary">Lets the AI on your computer use this phone for you</string>
     <string name="control_description">When you give OpenFall a task for “This phone”, it reads what is on the screen and taps, scrolls and types for you.\n\nWhat is on the screen then goes to your computer and to the AI that it uses. This happens only during such a task. Apps that you mark as private are left out, password fields are never read or filled, and OpenFall asks you before it sends, buys or deletes something.\n\nYou can stop a task at any time with Stop next to the orb.</string>

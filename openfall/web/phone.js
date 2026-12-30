@@ -3,6 +3,7 @@
 const $ = id => document.getElementById(id);
 let token = localStorage.getItem('token') || '';
 let find = JSON.parse(localStorage.getItem('find'));  // Where the computer leaves its address
+let code = '';  // Gives this device its token, when the computer answers
 let conversation = null;
 let busy = false;
 let connected = false;
@@ -65,12 +66,14 @@ const withSpinner = (button, action) => attempt(async event => {
 });
 
 // OpenFall gets a new address at every start, and leaves an encrypted note about it at a
-// public service. See relay.py. Without a note, the page goes on trying and offers to scan.
+// public service. See relay.py. A paired device only waits at first. After a while without an
+// answer the page also offers to scan, and goes on trying.
 const RELAY = 'https://ntfy.sh';
 const ADDRESS = /^https:\/\/[a-z0-9-]+\.trycloudflare\.com$/;
 const FIND_MS = 3000;
 const FIND_AGAIN_MS = 10000;
-const LOST_MS = 15000;
+const LOST_MS = 60000;  // As in both apps
+const ANSWER_MS = 15000;
 let findTimer;
 let lostTimer;
 function expectComputer() {
@@ -78,7 +81,7 @@ function expectComputer() {
   clearTimeout(lostTimer);
   findTimer = setTimeout(findComputer, FIND_MS);
   lostTimer = setTimeout(() => {
-    if (connected || !token || document.hidden) return;
+    if (connected || !(token || code) || document.hidden) return;
     showPairing(find
       ? t('Your computer does not answer. Check that it is on and OpenFall is running. After a restart it can take ten minutes or more. This page connects by itself.')
       : t('Your computer does not answer. If OpenFall was restarted there, choose Phone & remote on it and scan the new code. Otherwise this page connects again by itself.'));
@@ -103,7 +106,7 @@ async function readNote(text) {
 }
 
 async function newAddress() {
-  const response = await fetch(`${RELAY}/${find.topic}/json?poll=1&since=latest`);
+  const response = await fetch(`${RELAY}/${find.topic}/json?poll=1&since=latest`, {signal: AbortSignal.timeout(ANSWER_MS)});
   if (!response.ok) return '';
   const lines = (await response.text()).split('\n').filter(Boolean).map(line => JSON.parse(line));
   const last = lines.filter(line => line.event === 'message').at(-1);
@@ -122,14 +125,18 @@ function keepChoices(pairs) {
   }
 }
 
-// The new address gives a code for this device, and its page is opened with that code
+// The new address gives a code for this device, and its page is opened with that code. The apps
+// up to version 0.4.0 refuse a link with choices, so the second try goes without them.
+let leaving = false;
 async function moveTo(address) {
-  const response = await fetch(address + '/api/move', {method: 'POST', body: token});
+  const response = await fetch(address + '/api/move', {method: 'POST', body: token, signal: AbortSignal.timeout(ANSWER_MS)});
   if (response.status === 401) askToPair(REMOVED);
-  if (!response.ok) return;
-  const {code} = await response.json();
+  if (!response.ok) return false;
+  const data = await response.json();
   await caches.open('page').then(cache => cache.put('/moved', new Response('yes'))).catch(() => {});
-  location.replace(`${address}/#${code}${myChoices()}`);
+  location.replace(`${address}/#${data.code}${leaving ? '' : myChoices()}`);
+  leaving = true;
+  return true;
 }
 
 let finding = false;
@@ -137,11 +144,13 @@ async function findComputer() {
   if (finding) return;
   finding = true;
   while (!connected && find && !document.hidden) {
+    let moves = false;
     try {
       const address = await newAddress();
-      if (address && address !== location.origin) await moveTo(address);
+      if (address && address !== location.origin) moves = await moveTo(address);
     } catch { /* No network, or the computer is not there yet */ }
-    await new Promise(resolve => setTimeout(resolve, FIND_AGAIN_MS));
+    // The new page may need long to load, and another try would start it again
+    await new Promise(resolve => setTimeout(resolve, moves ? LOST_MS / 2 : FIND_AGAIN_MS));
   }
   finding = false;
 }
@@ -162,7 +171,11 @@ function connect() {
   };
 }
 document.addEventListener('visibilitychange', () => {
-  if (document.hidden) return;
+  if (document.hidden) { leftAt = Date.now(); return; }
+  if (!popup && Date.now() - leftAt > AGAIN_MS) opened = true;
+  if (opened && connected) attempt(showLast)();
+  // It may be there again, so scanning is not offered at once
+  if (!connected && token && Date.now() - leftAt > LOST_MS) $('pairing').hidden = true;
   if (!connected) expectComputer();
   connect();
   watchScreen();
@@ -310,6 +323,7 @@ for (const button of document.querySelectorAll('.new-chat')) {
 }
 
 // Quietly after a lost connection, and otherwise with grey lines until the chat is here
+let missed = false;  // Something happened in the chat while it was loaded
 async function openChat(id, quiet = false) {
   const turn = ++opening;
   conversation = id;
@@ -326,7 +340,10 @@ async function openChat(id, quiet = false) {
   showDots();
   let items;
   try {
-    items = await getJson('GET', 'conversations/' + id);
+    do {
+      missed = false;
+      items = await getJson('GET', 'conversations/' + id);
+    } while (missed && turn === opening);
   } catch (error) {
     if (turn === opening && !quiet) {
       const again = make('button', 'button', t('Try again'));
@@ -336,11 +353,42 @@ async function openChat(id, quiet = false) {
     throw error;
   }
   if (turn !== opening) return;
+  localStorage.setItem('chat', id);
   $('messages').replaceChildren();
   replay(items, busy && (running === null || running === id));
   $('messages').scrollTop = $('messages').scrollHeight;
   if (!quiet) showMatch();
   showDots();
+}
+
+// Without an error for a chat that was deleted on the computer
+async function openIfThere(id, quiet) {
+  try { await openChat(id, quiet); } catch (error) {
+    if (error.status !== 404) throw error;
+    return false;
+  }
+  return true;
+}
+
+// What the app shows when it is opened: the task that is running, or the chat that was open last
+// here, or the newest one of a phone. The small window is for quick requests and begins anew.
+const AGAIN_MS = 10 * 60 * 1000;  // After so long, coming back counts as opening the app
+let opened = !popup;
+let leftAt = Infinity;
+async function showLast() {
+  opened = false;
+  if ($('input').value || attached.length) {  // Written before, or from the share menu
+    if (conversation === null) newChat();
+    return;
+  }
+  let turn = opening;
+  await refreshChats().catch(() => {});  // Without the list, there is still the chat itself
+  const newest = chats?.find(chat => chat.source === 'phone')?.id;
+  for (const id of [running, Number(localStorage.getItem('chat')), newest].filter(Boolean)) {
+    if (turn++ !== opening) return;  // The user chose something meanwhile
+    if (await openIfThere(id, id === conversation)) return;
+  }
+  if (turn === opening) newChat();
 }
 
 function showApproval(event) {
@@ -394,12 +442,15 @@ const handlers = {
     offerControl();
     $('pairing').hidden = true;
     busy = event.busy;
+    running = event.running ?? null;
     $('approvals').replaceChildren();
     event.approvals.forEach(showApproval);
     showQueue(event.queue);
     if (!busy) endSpeech();  // The end may have been missed
-    if (conversation === null) newChat();
-    else await openChat(conversation, true);
+    const id = conversation;
+    if (opened) await showLast();
+    else if (id === null) newChat();
+    else if (!await openIfThere(id, true) && conversation === id) newChat();
     await refreshChats();
     await refreshSpeed();
   },
@@ -422,7 +473,9 @@ const handlers = {
     onPhone = Boolean(event.on_phone);
     // A new chat on the computer stays there, and a message that waited has its own chat
     if (conversation === null && event.from_phone && !event.queued) {
+      opening++;
       conversation = event.conversation;
+      localStorage.setItem('chat', conversation);
       $('messages').replaceChildren();
     }
     await refreshChats();
@@ -446,6 +499,7 @@ function receive(event) {
   const work = handlers[event.type]?.(event);
   work?.catch?.(error => notice(error.message));
   if (event.conversation !== undefined && event.conversation === conversation) {
+    if (event.type !== 'partial') missed = true;
     showPartial(event.type === 'partial' ? event.text : '');
     if (['user', 'progress', 'reply', 'error', 'file', 'changes'].includes(event.type)) show(event);
     if (event.type === 'tool_start') addStep(event);
@@ -464,12 +518,14 @@ function receive(event) {
 async function ask(text, files = [], note = '', heard = {}) {
   stopSpeaking();
   if (!busy) $('dots').hidden = false;
+  const chat = conversation;
   try {
     const sent = await getJson('POST', 'chat', {text, conversation, note, files, heard, on: target});
     askedHere.add(sent.conversation);
     localStorage.setItem('asked', sent.conversation);
     filesWereSent(files.map(id => ({id})));
-    if (sent.queued && conversation === null) {
+    // A message that waits has no event yet, and one to a deleted chat gets a new chat
+    if (conversation === chat && (chat === null ? sent.queued : chat !== sent.conversation)) {
       await refreshChats();
       await openChat(sent.conversation);
     }
@@ -1032,8 +1088,33 @@ window.addEventListener('storage', ({key, newValue}) => {
   }
 });
 
+// Without an answer, the code may still be good. It is kept in case the app is closed meanwhile.
+async function pairWithCode() {
+  localStorage.setItem('code', code);
+  let response;
+  do {
+    response = await fetch('/api/pair', {
+      method: 'POST', headers: {'Content-Type': 'application/json', 'X-OpenFall-Token': token}, body: JSON.stringify({code}),
+    }).catch(() => null);
+    if (response?.status < 500) break;
+    await new Promise(resolve => setTimeout(resolve, 2000));
+  } while (true);
+  const data = await response.json().catch(() => ({}));
+  code = '';
+  localStorage.removeItem('code');
+  if (response.ok) {
+    token = data.token;
+    find = data.find;
+    localStorage.setItem('token', token);
+    localStorage.setItem('find', JSON.stringify(find));
+  } else if (!token) {
+    askToPair(data.detail);
+  }
+}
+
 attempt(async () => {
-  const [code, ...choices] = location.hash.slice(1).split('&');
+  const [linked, ...choices] = location.hash.slice(1).split('&');
+  code = linked || localStorage.getItem('code') || '';
   history.replaceState(null, '', '/');
   keepChoices(choices);
   speakReplies = localStorage.getItem('speak') === 'yes';
@@ -1047,18 +1128,8 @@ attempt(async () => {
   newChat();
   updateStatus();
   if (code) {
-    const response = await fetch('/api/pair', {
-      method: 'POST', headers: {'Content-Type': 'application/json', 'X-OpenFall-Token': token}, body: JSON.stringify({code}),
-    });
-    const data = await response.json().catch(() => ({}));
-    if (response.ok) {
-      token = data.token;
-      find = data.find;
-      localStorage.setItem('token', token);
-      localStorage.setItem('find', JSON.stringify(find));
-    } else if (!token) {
-      askToPair(data.detail);
-    }
+    expectComputer();
+    await pairWithCode();
   } else if (!token) {
     askToPair();
   }

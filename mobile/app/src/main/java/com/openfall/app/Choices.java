@@ -12,8 +12,10 @@ import java.util.regex.Pattern;
 
 /** What the user chose on this phone, and where the computer is. */
 final class Choices {
+    // From the QR code, or from the page, which adds what the user chose, such as &speak=yes
     static final Pattern CODE =
-            Pattern.compile("https://[a-z0-9-]+\\.trycloudflare\\.com/#[A-Za-z0-9_-]{20,100}");
+            Pattern.compile("https://[a-z0-9-]+\\.trycloudflare\\.com/#[A-Za-z0-9_-]{20,100}"
+                    + "(?:&[a-z]{1,20}=[A-Za-z0-9_-]{1,20}){0,9}");
     static final String ASSISTANT = "assistant";
     static final String WAKE = "wake";
     static final String PICTURES = "pictures";

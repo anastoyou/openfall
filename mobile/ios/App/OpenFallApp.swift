@@ -11,6 +11,7 @@ struct OpenFallApp: App {
                 .preferredColorScheme(.dark)
                 .onChange(of: phase) {
                     if phase == .active { page.returned() }
+                    if phase == .background { page.left() }
                 }
                 .onReceive(NotificationCenter.default.publisher(for: .talk)) { _ in
                     page.listenIfAsked()
@@ -46,7 +47,11 @@ struct MainView: View {
         VStack(spacing: 20) {
             Text("OpenFall").font(.largeTitle.bold())
             Text(message).multilineTextAlignment(.center).foregroundStyle(.secondary)
-            Button("Scan the QR code") { page.isScanning = true }.buttonStyle(.borderedProminent)
+            if page.canScan {
+                Button("Scan the QR code") { page.isScanning = true }.buttonStyle(.borderedProminent)
+            } else {
+                ProgressView()
+            }
             if page.canRetry {
                 Button("Try again") { page.open() }
             }

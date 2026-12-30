@@ -26,9 +26,7 @@ function chooseTarget(event) {
   const chosen = event.target.closest('button')?.value;
   if (!chosen) return;
   if (chosen === 'phone' && !about.control) {
-    if (popup) app.ask('control');
-    else openPhoneSettings();
-    notice(t('First allow OpenFall to control this phone.'));
+    openGuide();
     return;
   }
   target = chosen;
@@ -102,6 +100,11 @@ const fromAppHandlers = {
     offerControl();
     showTarget();
     if ($('phone-settings').open) renderPhoneSettings();
+    if ($('guide').open) renderGuide();
+    if (popup && away && about.control) {  // Shows above the settings that it worked
+      away = false;
+      app.open();
+    }
   },
   listening() { listening = true; },
   level(event) { $('orb').style.setProperty('--level', event.value); },
@@ -117,7 +120,15 @@ const fromAppHandlers = {
     if (event.problem) notice(said(event.problem));
   },
   done(event) { return answerComputer(event.answer); },
-  wake() { listen(); },
+  wake() {
+    if (away) {  // Back from the settings, so first the guide tells how it went
+      away = false;
+      showResult();
+      return;
+    }
+    $('guide').close();
+    listen();
+  },
   stop() {
     silence();
     return api('POST', 'stop');
@@ -158,7 +169,7 @@ function renderPhoneSettings() {
     const words = make('span', '', t(label));
     words.append(make('small', '', name === 'wake' && said(about.wake_note) || t(text)));
     row.append(words, make('i', 'switch'));
-    row.onclick = () => app.set(name, !about[name]);
+    row.onclick = () => name === 'control' && !about.control ? openGuide() : app.set(name, !about[name]);
     return row;
   });
   const speech = make('label', 'row setting');
@@ -178,7 +189,7 @@ function renderPhoneSettings() {
     apps.onclick = renderPrivateApps;
     rows.push(apps);
   }
-  if (about.help) rows.push(make('p', '', said(about.help)));
+  if (about.help && !('restricted' in about)) rows.push(make('p', '', said(about.help)));
   $('phone-choices').replaceChildren(...rows);
 }
 function renderPrivateApps() {
@@ -196,12 +207,82 @@ function renderPrivateApps() {
   }));
 }
 
+// How to turn on "Control this phone". Android lets no app do that by itself, or open the page
+// with its switch. So the guide names each thing to tap, before the user leaves.
+
+let tried = false;  // The user has been in the settings, and it is still off
+let away = false;  // They have not come back yet
+function openGuide() {
+  about = JSON.parse(app.about());
+  tried = away = false;
+  renderGuide();
+  $('guide').showModal();
+}
+function guideSteps(...texts) {
+  const list = make('ol');
+  for (const text of texts) addInline(list.appendChild(make('li')), text);
+  return list;
+}
+function guideButton(label, action) {
+  const button = make('button', 'button primary', label);
+  button.onclick = action;
+  return button;
+}
+const leaveTo = place => () => {
+  tried = away = true;
+  app.ask(place);
+};
+function renderGuide() {
+  const state = make('p', about.control ? 'on' : tried ? 'off' : '');
+  state.setAttribute('role', 'status');
+  if (about.control) {
+    addInline(state, t('It is on. To use it, choose **This phone** next to your message.'));
+    $('guide-steps').replaceChildren(state, guideButton(t('Done'), closeGuide));
+    return;
+  }
+  state.textContent = tried ? t('It is still off. Go through the steps again.')
+    : t('Only you can turn this on, in the settings of Android. These are the steps:');
+  const name = about.control_name ?? 'OpenFall';  // As the settings show it
+  const parts = [state, guideSteps(
+    t('Tap **Open the settings** below.'),
+    ...about.samsung
+      ? [t('Tap **Installed apps**, near the end of the page. If you see OpenFall already, skip this step.'), t('Tap **{name}**.', {name})]
+      : [t('Tap **{name}**. It is under **Downloaded apps** or a similar title.', {name})],
+    t('Turn on the switch at the top, then tap **Allow**.'),
+    popup ? t('Tap the orb to come back. OpenFall then shows whether it is on.') : t('Come back to OpenFall. It then shows whether it is on.'),
+  ), guideButton(t('Open the settings'), leaveTo('control'))];
+  if (about.restricted) {
+    const more = make('details');
+    more.open = tried;
+    more.append(make('summary', '', t('Android says “Restricted setting” or “App was denied access”?')), guideSteps(
+      t('Close that message and come back here.'),
+      t('Tap **Open the app info** below.'),
+      t('Tap the three dots at the top, then **Allow restricted settings**. This is only there after Android has shown the message.'),
+      t('Confirm with your PIN or fingerprint, come back here, and start again with step 1.'),
+    ), guideButton(t('Open the app info'), leaveTo('info')));
+    parts.push(more);
+  } else if (about.help) {  // An older app
+    parts.push(make('p', '', said(about.help)));
+  }
+  $('guide-steps').replaceChildren(...parts);
+}
+const closeGuide = () => $('guide').close();
+function showResult() {  // The user came back
+  if (document.hidden || !$('guide').open) return;
+  about = JSON.parse(app.about());
+  renderGuide();
+  $('guide').scrollTop = 0;
+}
+document.addEventListener('visibilitychange', showResult);
+
 // Called by the page when it starts
 function prepareAssistant() {
   if (!app) return;
   $('open-phone-settings').hidden = popup;
   $('open-phone-settings').onclick = openPhoneSettings;
   $('close-phone-settings').onclick = () => $('phone-settings').close();
+  $('close-guide').onclick = closeGuide;
+  $('guide').onclose = () => { away = false; };
   $('target').onclick = chooseTarget;
   $('expand').onclick = () => app.ask('app');
   $('close-popup').onclick = () => {

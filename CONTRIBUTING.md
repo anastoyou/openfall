@@ -55,7 +55,7 @@ It is not a part of the releases, because Apple allows it only with a signature.
 Xcode 16 and [XcodeGen](https://github.com/yonaskolb/XcodeGen):
 
 ```
-export OPENFALL_VERSION=0.4.0
+export OPENFALL_VERSION=0.4.1
 xcodegen --spec mobile/ios/project.yml
 open mobile/ios/OpenFall.xcodeproj
 ```

@@ -42,6 +42,12 @@ A message that arrives while a task is running waits in `Service._waiting`, on t
 only and until OpenFall closes. The next one starts when a task is done. After a stop or an
 error the rest is held, because it may no longer be what the user wants.
 
+When the phone page is opened, or comes back after ten minutes, `showLast` in `web/phone.js`
+shows the chat of the running task, else the chat that was open last on this phone, else the
+newest one of any phone. The event `status` names the running chat. In the history of a running
+task, the step without a result has the mark `running`. The app's small window begins with a
+new chat.
+
 ## A task on a phone
 
 The AI and its engine always run on the computer. A phone task differs in three things:
@@ -60,6 +66,16 @@ than "ask before risky actions".
 | `Bridge` | What the page can ask of the app, as `OpenFallApp` |
 | `ControlService`, `ScreenReader` | Doing one action, reading the screen |
 | `Speech`, `WakeWord` | The phone's speech recognition, and Vosk for "Hey OpenFall" |
+
+**Turning it on.** Only the user can turn on an accessibility service. Android's page with
+nothing but our switch (`ACCESSIBILITY_DETAILS_SETTINGS`) needs a permission that only the
+system's own apps get. So `Bridge.openControl` opens the list of services and names our row in
+the extra `:settings:fragment_args_key`. Android then scrolls to it and highlights it, and a
+phone that does not know the extra ignores it. Samsung has a page of its own for installed
+apps. Its address is not documented, so the list is next in line, and then the start of the
+settings. An app cannot ask whether Android has restricted its switch, only how it was
+installed (`Bridge.mayBeRestricted`). The guide with the steps is in `web/assistant.js`, so the
+app and the small window share it.
 
 `mobile/ios` offers the page the same `OpenFallApp`, without what Apple does not allow. An
 iPhone app cannot open the saved page of an old address, so it reads the note of `relay.py`
@@ -153,6 +169,15 @@ only. So three more parts bring a device back:
    and key, both derived from one secret in the password store.
 3. The page reads the note, sends its token to the new address and gets a code that works
    once. It opens the new address with that code, so the token is in no address or history.
+
+The link to the new address also carries the user's choices, such as `&speak=yes`, because the
+new page starts without them. Both apps check the whole link before they open it
+(`Choices.CODE` and `Page.isLink`).
+
+A paired phone never sees the scan screen at first. The page (`expectComputer`) and the apps
+(`MainActivity.open` and `Page.begin`) show that they are connecting, and offer to scan after 60
+seconds without an answer. They go on trying behind it. At once it is only offered to a phone
+that was never paired or was removed.
 
 Old pages stay on phones for a long time. Keep the format of the note, `/api/move` and
 `/api/pair` working for them.

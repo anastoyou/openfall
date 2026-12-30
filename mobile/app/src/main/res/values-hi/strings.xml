@@ -14,7 +14,7 @@
     <string name="connect_first">पहले OpenFall को अपने कंप्यूटर से जोड़ें। ऐप खोलें और QR कोड स्कैन करें।</string>
     <string name="connecting">आपके कंप्यूटर से जुड़ रहा है…</string>
     <string name="no_answer_popup">आपके कंप्यूटर ने जवाब नहीं दिया। देखें कि वह चालू है और OpenFall चल रहा है, फिर यह विंडो दोबारा खोलें।</string>
-    <string name="no_answer">आपके कंप्यूटर ने जवाब नहीं दिया। देखें कि वह चालू है और OpenFall चल रहा है। अगर OpenFall दोबारा शुरू हुआ है, तो उसका नया QR कोड स्कैन करें।</string>
+    <string name="no_answer">आपके कंप्यूटर ने जवाब नहीं दिया। देखें कि वह चालू है और OpenFall चल रहा है। यह ऐप कोशिश करता रहता है। दोबारा शुरू होने के बाद कंप्यूटर को ढूँढने में दस मिनट लग सकते हैं, या नया QR कोड स्कैन करें।</string>
     <string name="start">अपने कंप्यूटर पर OpenFall खोलें, “फ़ोन और रिमोट” चुनें, फिर QR कोड स्कैन करें।</string>
     <string name="other_code">यह OpenFall का QR कोड नहीं है। अपने कंप्यूटर पर OpenFall खोलें और “फ़ोन और रिमोट” चुनें।</string>
     <string name="scan">QR कोड स्कैन करें</string>
@@ -24,6 +24,7 @@
     <string name="overlay">OpenFall चुनें और उसे दूसरे ऐप के ऊपर दिखने की अनुमति दें, फिर वापस आएँ।</string>
     <string name="control_on">OpenFall चुनें और उसे चालू करें।</string>
     <string name="control_off">OpenFall चुनें और उसे बंद करें।</string>
+    <string name="restricted_hint">ऊपर तीन बिंदुओं पर टैप करें, फिर “पाबंदी वाली सेटिंग को अनुमति दें” चुनें।</string>
     <string name="control_label">OpenFall: इस फ़ोन को चलाना</string>
     <string name="control_summary">आपके कंप्यूटर का AI आपके लिए यह फ़ोन चला सकता है</string>
     <string name="control_description">जब आप OpenFall को “इस फ़ोन” के लिए कोई काम देते हैं, तो वह स्क्रीन पढ़ता है और आपके लिए टैप, स्क्रॉल और टाइप करता है।\n\nतब स्क्रीन की सामग्री आपके कंप्यूटर और उसके AI को जाती है। यह सिर्फ़ ऐसे काम के दौरान होता है। जिन ऐप को आप निजी चुनते हैं वे छोड़ दिए जाते हैं, पासवर्ड के खाने कभी पढ़े या भरे नहीं जाते, और कुछ भेजने, ख़रीदने या मिटाने से पहले OpenFall आपसे पूछता है।\n\nआप गोले के पास “रोकें” से काम कभी भी रोक सकते हैं।</string>
