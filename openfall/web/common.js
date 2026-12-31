@@ -131,6 +131,8 @@ const toolLabel = name => {
   return words[0].toUpperCase() + words.slice(1);
 };
 
+const approvalTitle = ({app}) => app ? t('Allow this for {name}?', {name: app}) : t('Allow this?');
+
 // What a question for permission shows. A phone's says in words what is tapped.
 function approvalDetails(event) {
   const named = event.quote === undefined && (locale.length === 0 || !Object.hasOwn(ACTIONS, event.tool));

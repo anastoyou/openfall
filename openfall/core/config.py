@@ -138,6 +138,8 @@ class Settings(BaseModel):
     voice: str = "en-US-AvaMultilingualNeural"
     wake_word: bool = False
     phone_access: bool = False
+    # How the phone reaches this computer. Empty until the user was asked
+    tunnel: Literal["", "tailscale", "cloudflare"] = ""
     keep_on_top: bool = False
     check_updates: bool = True
 

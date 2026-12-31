@@ -31,7 +31,9 @@ SAME = {
     "Google Gemini API", "OpenRouter", "Not found", "Not authorised", "Unknown provider",
     "No task is running", "API_KEY=abc123", "npx -y @modelcontextprotocol/server-memory",
 }
-TABLES = ("ACTIONS", "OUTCOMES", "EXAMPLES", "PHONE_SETTINGS", "REPEATS", "PROBLEMS")
+TABLES = (
+    "ACTIONS", "OUTCOMES", "EXAMPLES", "PHONE_SETTINGS", "APP_STEPS", "REPEATS", "PROBLEMS",
+)
 CONSTANTS = ("FREE_NOTE", "REMOVED")
 
 
@@ -127,6 +129,10 @@ def python_texts():
                 for key, value in zip(node.keys, node.values, strict=True):
                     if key and ast.unparse(key) in ("'text'", "'description'"):
                         shown.update(as_text(value))
+            if isinstance(node, ast.Assign) and path.name == "tailscale.py":
+                if ast.unparse(node.targets[0]) in ("PREPARING", "STEPS"):
+                    shown.update(text for item in ast.walk(node.value)
+                                 for text in as_text(item) if " " in text)
             if isinstance(node, ast.FunctionDef) and node.name == "paused":
                 shown.update(text for item in ast.walk(node) for text in as_text(item)
                              if text.startswith("I paused after {1}"))

@@ -132,7 +132,7 @@ final class Page: NSObject, ObservableObject {
 
     /// From the QR code, or from the page, which adds what the user chose, such as &speak=yes
     private static func isLink(_ text: String) -> Bool {
-        text.range(of: #"^https://[a-z0-9-]+\.trycloudflare\.com/#[A-Za-z0-9_-]{20,100}"#
+        text.range(of: #"^https://[a-z0-9-]+\.(?:trycloudflare\.com|[a-z0-9-]+\.ts\.net)/#[A-Za-z0-9_-]{20,100}"#
                        + #"(?:&[a-z]{1,20}=[A-Za-z0-9_-]{1,20}){0,9}$"#,
                    options: .regularExpression) != nil
     }

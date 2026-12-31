@@ -110,11 +110,12 @@ nav .alert::after {
 .setting small { display: block; color: var(--soft); font-size: 13px; line-height: 1.4; }
 #phone-choices select { padding: 6px 8px; border-radius: 10px; background: var(--raised); }
 #phone-choices p { margin: 12px; color: var(--soft); font-size: 14px; }
-#guide p, #guide ol { margin: 8px 8px 16px; }
-#guide ol { padding-inline-start: 24px; }
-#guide li { margin-bottom: 12px; padding-inline-start: 4px; }
+#guide { font-size: 14px; line-height: 1.45; }
+#guide p, #guide ol { margin: 6px 8px 12px; }
+#guide ol { padding-inline-start: 22px; }
+#guide li { margin-bottom: 8px; padding-inline-start: 4px; }
 #guide .button { width: 100%; }
-#guide .on, #guide .off { padding: 12px 16px; border-radius: 14px; background: var(--raised); font-weight: 600; }
+#guide .on, #guide .off { padding: 10px 14px; border-radius: 14px; background: var(--raised); font-weight: 600; }
 #guide .on { color: var(--good); }
 #guide .off { color: var(--danger); }
 #guide details { margin-top: 18px; padding: 4px 8px 12px; border-radius: 14px; background: var(--panel); }

@@ -19,6 +19,16 @@ The tests use no AI and none of your data. On a real desktop some of them open a
 window and move the mouse for a moment. On Linux they need `python3-gi` and
 `gir1.2-gtk-3.0`, and are skipped without them.
 
+The permanent address with Tailscale is a small Go program in `helper`. You need
+[Go](https://go.dev/dl/) to use it from the source code, to change it and to build a package.
+The other tests replace it, so they run without:
+
+```
+cd helper
+go vet ./...
+go test ./...
+```
+
 [How OpenFall works](docs/architecture.md) shows where things are.
 
 ## Guidelines
@@ -55,7 +65,7 @@ It is not a part of the releases, because Apple allows it only with a signature.
 Xcode 16 and [XcodeGen](https://github.com/yonaskolb/XcodeGen):
 
 ```
-export OPENFALL_VERSION=0.4.1
+export OPENFALL_VERSION=0.4.2
 xcodegen --spec mobile/ios/project.yml
 open mobile/ios/OpenFall.xcodeproj
 ```

@@ -114,8 +114,8 @@ def find_program() -> str:
     return str(path if path.exists() else download(path.parent))
 
 
-def _end_with_this_app(process: subprocess.Popen) -> Any:
-    """Windows ends the tunnel when OpenFall ends, even if OpenFall crashes."""
+def end_with_this_app(process: subprocess.Popen) -> Any:
+    """Windows ends the program when OpenFall ends, even if OpenFall crashes."""
     import win32job
 
     job = win32job.CreateJobObject(None, "")
@@ -234,7 +234,7 @@ class Tunnel:
             cwd=os.path.dirname(settings),
             **no_window(),
         )
-        job = _end_with_this_app(process) if WINDOWS else None
+        job = end_with_this_app(process) if WINDOWS else None
         address = ""
         try:
             if self._stopped.is_set():

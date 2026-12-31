@@ -1,3 +1,3 @@
 """OpenFall: an open-source assistant that operates your computer."""
 
-__version__ = "0.4.1"
+__version__ = "0.4.2"

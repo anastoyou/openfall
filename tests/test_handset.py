@@ -190,6 +190,36 @@ def test_a_bad_picture_is_explained(data):
         handset._picture(data)
 
 
+def test_odd_texts_on_the_screen_cost_nothing(server, app, phone, caplog):  # noqa: F811
+    """An older app cut long texts in the middle of an emoji. Then the AI saw nothing."""
+    row = {"n": 5, "kind": "item", "text": "Good morning \ud83d\ude18 \ud83d…",
+           "about": "x" * 5_000, "name": "an-id-of-a-web-page" * 50, "marks": ["\ud83d"]}
+    app.answers["tap"] = {"screen": {**SCREEN, "app": "Chat \ude18", "elements": [row]}}
+    with events(server) as socket:
+        text = reply(ask(phone, socket, "phone_screen", 'phone_tap {"element": 1}'))
+    assert '[5] item "Good morning \U0001f618 …"' in text and "did not answer" not in text
+    assert text.encode()  # Can be stored and sent
+
+
+def test_what_cannot_be_understood_is_not_written_to_the_log(  # noqa: F811
+    server, app, phone, caplog  # noqa: F811
+):
+    screen = {**SCREEN, "elements": [{"n": 0, "text": "a private message"}]}
+    status, data = app.answer("guess", screen=screen)
+    assert status == 422 and b"private" not in data
+    assert "body.screen.elements.0.n" in caplog.text and "private" not in caplog.text
+
+
+def test_when_the_screen_has_changed_the_ai_gets_the_new_list(server, app, phone):  # noqa: F811
+    moved = [{"n": 1, "kind": "item", "text": "Another chat"}]
+    app.answers["tap"] = {"ok": False, "text": "Nothing was done.",
+                          "screen": {**SCREEN, "elements": moved}}
+    with events(server) as socket:
+        text = reply(ask(phone, socket, "phone_screen", 'phone_tap {"element": 1}'))
+    assert "Nothing was done." in text and '[1] item "Another chat"' in text
+    assert server.service.handset.screen.element(1).text == "Another chat"
+
+
 def test_only_the_phone_that_was_asked_can_answer(server, app, phone):  # noqa: F811
     app.silent = True
     with events(server) as socket:

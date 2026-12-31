@@ -33,7 +33,6 @@ import org.json.JSONObject;
 import java.io.ByteArrayOutputStream;
 import java.util.ArrayList;
 import java.util.Arrays;
-import java.util.Collections;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Locale;
@@ -56,14 +55,26 @@ public class ControlService extends AccessibilityService {
             "screen", "apps", "wait", "open_app", "open_link"));
     private static final int QUIET_MS = 350;
     private static final int LONGEST_MS = 2500;
+    private static final int LATE_MS = 1200;  // Some apps show nothing at first after a tap
     private static final int PICTURE_SIDE = 1280;
     private static final int SCREENSHOT_TOO_SOON = 3;  // Constants of Android 11 and 14
     private static final int SCREENSHOT_SECURE = 6;
 
     /** Something the AI can act on, in its own words. */
-    private static final class Refused extends Exception {
+    private static class Refused extends Exception {
         Refused(String text) {
             super(text);
+        }
+    }
+
+    /** The AI gets the new list with this, so that it can choose again. */
+    private static final class Changed extends Refused {
+        final JSONObject screen;
+
+        Changed(JSONObject screen) {
+            super("The screen has changed, and that is no longer there. Nothing was done. This "
+                    + "is there now:");
+            this.screen = screen;
         }
     }
 
@@ -74,7 +85,8 @@ public class ControlService extends AccessibilityService {
     private HandlerThread thread;
     private Handler worker;
     private volatile long lastEvent;
-    private List<AccessibilityNodeInfo> nodes = Collections.emptyList();
+    private ScreenReader told;  // The list that the AI knows
+    private ScreenReader now;  // Right before the action
 
     static boolean isOn() {
         return instance != null;
@@ -154,9 +166,9 @@ public class ControlService extends AccessibilityService {
             if (!action.equals("screen") && !action.equals("apps")) {
                 AssistantService.makeRoom(this);
             }
-            ScreenReader before = null;
+            ScreenReader before = now = null;
             if (!LEAVE.contains(action)) {
-                before = new ScreenReader(this).read();
+                before = now = new ScreenReader(this).read();
                 boolean leaves = action.equals("press") && !ask.optString("key").equals("enter");
                 if ((before.isPrivate || before.isOurs) && !leaves) {
                     throw new Refused(before.isPrivate
@@ -176,22 +188,34 @@ public class ControlService extends AccessibilityService {
                 settle();
             }
             ScreenReader after = new ScreenReader(this).read();
-            long end = SystemClock.uptimeMillis() + LONGEST_MS;
-            while (after.isEmpty() && SystemClock.uptimeMillis() < end) {
+            long began = SystemClock.uptimeMillis();
+            boolean same = isSame(before, after);
+            while ((same || after.isEmpty())
+                    && SystemClock.uptimeMillis() - began < (same ? LATE_MS : LONGEST_MS)) {
                 SystemClock.sleep(200);
                 requireAllowed();
                 after = new ScreenReader(this).read();
+                same = isSame(before, after);
             }
-            nodes = after.nodes;
-            if (before != null && before.signature().equals(after.signature())) {
+            told = after;
+            if (same) {
                 text += " Nothing in the list has changed.";
             }
             return result(ask, true, text, after.json()).put("picture", picture);
         } catch (Refused refused) {
-            return result(ask, false, refused.getMessage(), null);
+            JSONObject screen = null;
+            if (refused instanceof Changed) {
+                told = now;
+                screen = ((Changed) refused).screen;
+            }
+            return result(ask, false, refused.getMessage(), screen);
         } catch (JSONException | RuntimeException problem) {
             return result(ask, false, "The phone could not do that: " + problem, null);
         }
+    }
+
+    private static boolean isSame(ScreenReader before, ScreenReader after) {
+        return before != null && before.signature().equals(after.signature());
     }
 
     private void requireAllowed() throws Refused {
@@ -212,7 +236,7 @@ public class ControlService extends AccessibilityService {
             case "screen":
                 return "";
             case "tap":
-                return tap(node(ask), ask.optBoolean("hold"));
+                return tap(node(ask, true), ask.optBoolean("hold"));
             case "tap_at":
                 touch(place(ask, "x", "y"), null, ask.optBoolean("hold")
                         ? ViewConfiguration.getLongPressTimeout() + 200 : 60);
@@ -242,12 +266,12 @@ public class ControlService extends AccessibilityService {
 
     // Finding and touching
 
-    private AccessibilityNodeInfo node(JSONObject ask) throws Refused {
-        int number = ask.optInt("element");
+    private AccessibilityNodeInfo node(JSONObject ask, boolean sameWords)
+            throws JSONException, Refused {
         AccessibilityNodeInfo node =
-                number > 0 && number <= nodes.size() ? nodes.get(number - 1) : null;
+                told == null ? null : now.find(told, ask.optInt("element"), sameWords);
         if (node == null || !node.refresh() || !node.isVisibleToUser()) {
-            throw new Refused("That is no longer on the screen. Use phone_screen.");
+            throw new Changed(now.json());
         }
         return node;
     }
@@ -345,7 +369,7 @@ public class ControlService extends AccessibilityService {
     private String type(JSONObject ask) throws JSONException, Refused {
         AccessibilityNodeInfo field;
         if (ask.optInt("element") > 0) {
-            field = node(ask);
+            field = node(ask, true);
             if (!field.isFocused()) {
                 field.performAction(AccessibilityNodeInfo.ACTION_FOCUS);
                 field.performAction(AccessibilityNodeInfo.ACTION_CLICK);
@@ -418,15 +442,14 @@ public class ControlService extends AccessibilityService {
 
     private String scroll(JSONObject ask) throws JSONException, Refused {
         String way = ask.getString("direction");
-        AccessibilityNodeInfo area = null;
-        if (ask.optInt("element") > 0) {
-            area = node(ask);
-            while (area != null && !area.isScrollable()) {
-                area = area.getParent();
-            }
+        boolean upright = way.equals("down") || way.equals("up");
+        AccessibilityNodeInfo chosen = ask.optInt("element") > 0 ? node(ask, false) : null;
+        AccessibilityNodeInfo area = chosen;
+        while (area != null && !scrolls(area, upright)) {
+            area = area.getParent();
         }
-        if (area == null) {
-            area = largestScrollable();
+        if (chosen == null) {
+            area = largestScrollable(upright);
         }
         if (area != null) {
             boolean forward = way.equals("down") || way.equals("right");
@@ -434,7 +457,6 @@ public class ControlService extends AccessibilityService {
                     : way.equals("up") ? AccessibilityAction.ACTION_SCROLL_UP
                     : way.equals("right") ? AccessibilityAction.ACTION_SCROLL_RIGHT
                     : AccessibilityAction.ACTION_SCROLL_LEFT;
-            boolean upright = way.equals("down") || way.equals("up");
             if (area.getActionList().contains(exact) && area.performAction(exact.getId())
                     || upright && area.performAction(forward
                     ? AccessibilityNodeInfo.ACTION_SCROLL_FORWARD
@@ -445,8 +467,10 @@ public class ControlService extends AccessibilityService {
         // A finger works also where the app does not say that it can scroll.
         Point size = ScreenReader.screenSize(this);
         Rect box = new Rect(0, 0, size.x, size.y);
-        if (area != null) {
-            area.getBoundsInScreen(box);
+        if (area != null || chosen != null) {
+            Rect part = new Rect();
+            (area != null ? area : chosen).getBoundsInScreen(part);
+            box = part.intersect(box) ? part : box;
         }
         int x = Math.round(box.width() * 0.3f);
         int y = Math.round(box.height() * 0.3f);
@@ -457,11 +481,37 @@ public class ControlService extends AccessibilityService {
         return "Scrolled " + way + ".";
     }
 
-    private AccessibilityNodeInfo largestScrollable() {
+    /**
+     * Whether an area scrolls up and down, or sideways. Tabs are often the largest area, and
+     * "forward" would open the next tab there instead of showing what comes below.
+     */
+    private static boolean scrolls(AccessibilityNodeInfo area, boolean upright) {
+        if (!area.isScrollable()) {
+            return false;
+        }
+        List<AccessibilityAction> can = area.getActionList();
+        boolean up = can.contains(AccessibilityAction.ACTION_SCROLL_UP)
+                || can.contains(AccessibilityAction.ACTION_SCROLL_DOWN);
+        boolean side = can.contains(AccessibilityAction.ACTION_SCROLL_LEFT)
+                || can.contains(AccessibilityAction.ACTION_SCROLL_RIGHT);
+        if (up || side) {
+            return upright ? up : side;
+        }
+        AccessibilityNodeInfo.CollectionInfo items = area.getCollectionInfo();
+        int rows = items == null ? 0 : items.getRowCount();
+        int columns = items == null ? 0 : items.getColumnCount();
+        if (rows > 1 || columns > 1) {
+            return upright == rows > 1;
+        }
+        String type = String.valueOf(area.getClassName());
+        return upright != (type.contains("Pager") || type.contains("HorizontalScroll"));
+    }
+
+    private AccessibilityNodeInfo largestScrollable(boolean upright) {
         AccessibilityNodeInfo best = null;
         long most = 0;
-        for (AccessibilityNodeInfo node : nodes) {
-            if (!node.isScrollable() || !node.refresh()) {
+        for (AccessibilityNodeInfo node : now.nodes) {
+            if (!scrolls(node, upright)) {
                 continue;
             }
             Rect box = new Rect();

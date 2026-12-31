@@ -2,7 +2,8 @@
 
 ```
 Interface (web/)            Phone or browser elsewhere (web/phone.*, web/worker.js)
-    |  this computer only       |  Cloudflare tunnel (tunnel.py)
+    |                           |    and AI apps on the web (apps.py)
+    |  this computer only       |  Tailscale (tailscale.py) or Cloudflare (tunnel.py)
 server.py ------------------ remote.py
     |
 brain/   an engine runs the task
@@ -25,6 +26,7 @@ desktop/ windows.py, macos.py, linux.py with x11.py
 | `openfall/tools` | What the AI can do. Most tools are the same on every system |
 | `openfall/window` | The app's window. Linux shows it in a browser |
 | `openfall/web` | Interface for the computer and the phone, without a build step |
+| `helper` | The program with Tailscale inside, in Go |
 | `mobile` | Android app: the phone page, a floating assistant and control of the phone |
 | `mobile/ios` | iPhone app: the phone page, Siri, Shortcuts and the share menu |
 | `packaging` | Installers |
@@ -58,6 +60,15 @@ than "ask before risky actions".
 2. A tool sends one action, such as `tap` with a number, to the device that started the task.
 3. `web/assistant.js` passes it to `ControlService.java`, which does it, waits until the
    screen is quiet, and answers with a numbered list of what is there now.
+
+A number of the list is only good for what it stood for. Apps use the rows of a list again, so
+after a new message the same row can be another chat. `ScreenReader.find` compares the words
+before each tap, looks for them elsewhere, and otherwise nothing is tapped and the AI gets the
+new list. Scrolling goes by the direction an area really has, because tabs are often larger than
+the list inside them.
+
+The texts come from any app and can hold anything. `handset.py` shortens and repairs them,
+because an answer that is refused as a whole looks to the AI like a phone that is gone.
 
 | `mobile/app` | |
 | --- | --- |
@@ -157,10 +168,33 @@ change it outside OpenFall.
 An entry that starts another copy of OpenFall is shown as off. Windows and Linux desktops
 mark an entry that the user turned off, and OpenFall respects that. macOS does not tell.
 
+## The permanent address
+
+`helper/` contains Tailscale as a library (tsnet), so nothing has to be installed. It signs in,
+asks for what the account has to allow, gets a certificate and passes on what arrives through
+Tailscale Funnel to the server of `remote.py`. It tells `tailscale.py` each step as a JSON line,
+and `STEPS` has the text for it. It ends when its input closes, so it never outlives OpenFall.
+
+While the user signs in, `RemoteLink.joining` holds the new connection and Cloudflare goes on.
+`_set_address` changes over when the address was reached from the internet, and only then is the
+choice saved in `Settings.tunnel`. An empty value means that the user was not asked yet.
+
+Funnel stays switched on in Tailscale's settings after OpenFall ends. Otherwise the name would
+disappear from the public DNS, and the address would not work for minutes after the next start.
+
+## AI apps on the web
+
+`apps.py` gives Claude, ChatGPT and Gemini each a private link, `/mcp/<secret>`, on the permanent
+address. They have no other way to sign in that needs no server of ours. The answers come from
+the same `mcp.py` as for `openfall mcp`, but each call goes through `Service.answer_app`: it
+asks before risky tools whatever the settings say, and refuses while a task runs or after a stop.
+`OwnTools` leaves out what belongs to OpenFall alone.
+
 ## Remembered devices
 
-A phone gets a token when it scans the code, and `core/devices.py` keeps its fingerprint. But
-every start gives the tunnel a new address, and a browser keeps what it saves for one address
+A phone gets a token when it scans the code, and `core/devices.py` keeps its fingerprint. With
+Tailscale that is all, because the address stays. But every start gives Cloudflare's tunnel a
+new address, and a browser keeps what it saves for one address
 only. So three more parts bring a device back:
 
 1. `web/worker.js` keeps a copy of the page on the phone. An old tab, bookmark or address in

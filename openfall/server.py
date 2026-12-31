@@ -15,7 +15,7 @@ import sys
 import threading
 import time
 import webbrowser
-from collections.abc import AsyncIterator, Callable
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Literal
@@ -37,6 +37,7 @@ from pydantic import BaseModel, Field
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 
 from . import __version__, autostart, hotkey, mcp
+from .apps import APPS, OwnTools
 from .brain import claude_code, engines, free
 from .brain.agent import Agent, Emit
 from .connections import Connections
@@ -65,7 +66,7 @@ from .core.config import (
 from .core.errors import AgentError
 from .core.memory import MemoryStore
 from .core.permissions import ApprovalRequest, PermissionGate
-from .core.registry import ToolError, ToolRegistry
+from .core.registry import ToolError, ToolRegistry, ToolResult
 from .core.schedule import ScheduleStore
 from .core.voice import VOICES, Recorder, play, synthesize, transcribe
 from .core.wake import WakeWord, chime
@@ -81,10 +82,10 @@ log = logging.getLogger(__name__)
 
 SCHEDULE_CHECK_SECONDS = 10
 SEND_SECONDS = 5
-KEEP_ALIVE_SECONDS = 15
 COUNT_SECONDS = 60 * 60
 MAX_WAITING = 20  # Messages
 WAKE_WAIT_SECONDS = 8  # For the first word after "Hey OpenFall"
+STOPPED_SECONDS = 60  # In which AI apps on the web may not go on after a stop
 PAGE_SECONDS = 15  # Until a window that was opened shows the interface
 SCHEDULED_NOTE = (
     "[The program started this scheduled task. The user asked for it earlier and may not "
@@ -283,6 +284,7 @@ class Service:
         self._woken = False  # The next recording follows "Hey OpenFall"
         self._send_lock = asyncio.Lock()
         self._pending: dict[str, tuple[asyncio.Future, dict[str, Any]]] = {}
+        self._stopped_at = -STOPPED_SECONDS  # When the user stopped everything
         self._tasks: set[asyncio.Task] = set()
         self.handset = Handset(is_asking=lambda: bool(self._pending))
         self.remote = RemoteLink(self)
@@ -367,7 +369,8 @@ class Service:
 
     # Approvals
 
-    async def ask(self, request: ApprovalRequest) -> bool:
+    async def ask(self, request: ApprovalRequest, app: str = "") -> bool:
+        """Ask the user. `app` is the AI app on the web that wants this, if it is one."""
         identifier = secrets.token_hex(8)
         future: asyncio.Future = asyncio.get_running_loop().create_future()
         event = {
@@ -377,8 +380,9 @@ class Service:
             # The rest of a description is advice for the AI model.
             "description": request.description.split("\n\n")[0],
             "arguments": json.loads(json.dumps(request.arguments, default=str)),
+            "app": app,
         }
-        if self.current and self.current.on_phone:
+        if not app and self.current and self.current.on_phone:
             event |= self.handset.question(request.tool, request.arguments)
         self._pending[identifier] = (future, event)
         try:
@@ -701,6 +705,10 @@ class Service:
     def stop(self) -> None:
         self.hold()
         self.agent.stop()
+        self._stopped_at = time.monotonic()
+        for identifier, (_, event) in list(self._pending.items()):
+            if event["app"]:  # The questions of a task end with it
+                self.answer(identifier, False)
         self._record_action = "cancel"
         self.start_work(self.broadcast({"type": "silence"}))  # No more reading aloud
 
@@ -883,11 +891,15 @@ class Service:
         if self.remote.available:
             self.start_work(self.apply_phone_access())
 
-    async def set_effort(self, effort: Effort) -> None:
-        """The only setting that a phone can change."""
-        settings = self.settings.model_copy(update={"effort": effort})
+    def keep(self, **changes: Any) -> None:
+        """Save a choice that needs nothing else to be done."""
+        settings = self.settings.model_copy(update=changes)
         settings.save()
         self.settings = self.agent.settings = settings
+
+    async def set_effort(self, effort: Effort) -> None:
+        """The only setting that a phone can change."""
+        self.keep(effort=effort)
         await self._show_speed()
 
     async def _show_speed(self) -> None:
@@ -899,7 +911,10 @@ class Service:
         threading.Timer(0.3, self.window.quit).start()
 
     async def apply_phone_access(self) -> None:
-        await (self.remote.start() if self.settings.phone_access else self.remote.stop())
+        if self.settings.phone_access:
+            await self.remote.start()
+        elif not self.remote.joining:  # Signing in to Tailscale needs its server
+            await self.remote.stop()
         self.remote.changed()
 
     def delete_conversation(self, conversation: int) -> None:
@@ -918,16 +933,25 @@ class Service:
             raise HTTPException(401, "No task is running")
         return await mcp.answer(message, task.registry, task.call)
 
+    async def answer_app(self, name: str, message: dict[str, Any]) -> dict[str, Any] | None:
+        """An AI app on the web wants to use the tools. See apps.py."""
+        label = APPS[name].label
 
-async def _keep_alive(work: Any) -> AsyncIterator[str]:
-    """One answer, with signs of life before it, because an approval can take long."""
-    task = asyncio.ensure_future(work)
-    try:
-        while not (await asyncio.wait({task}, timeout=KEEP_ALIVE_SECONDS))[0]:
-            yield ": waiting\n\n"
-        yield f"event: message\ndata: {json.dumps(task.result())}\n\n"
-    finally:
-        task.cancel()
+        async def call(_: str, tool: str, arguments: dict[str, Any]) -> ToolResult:
+            if time.monotonic() - self._stopped_at < STOPPED_SECONDS:
+                return ToolResult(False, "The user stopped this. Wait until they ask.")
+            if self.busy:
+                return ToolResult(False, "OpenFall works on another task. Try again later.")
+            self.registry.stop_event.clear()  # Of a stop that is long over
+            log.info("%s uses %s", label, tool)
+            mode = self.settings.permission_mode
+            gate = PermissionGate(
+                lambda request: self.ask(request, label),
+                "ask_sensitive" if mode == "allow_all" else mode,
+            )
+            return await self.registry.run(tool, arguments, gate)
+
+        return await mcp.answer(message, OwnTools(self.registry), call)
 
 
 def create_app(service: Service) -> FastAPI:
@@ -995,7 +1019,7 @@ def create_app(service: Service) -> FastAPI:
             reply = await service.answer_mcp(message)
             return JSONResponse(reply) if reply else Response(status_code=202)
         return StreamingResponse(
-            _keep_alive(service.answer_mcp(message)), media_type="text/event-stream"
+            mcp.keep_alive(service.answer_mcp(message)), media_type="text/event-stream"
         )
 
     private = [Depends(authorise)]
@@ -1006,7 +1030,9 @@ def create_app(service: Service) -> FastAPI:
 
     @app.put("/api/settings", dependencies=private)
     async def settings(body: Settings):
-        service.update_settings(body)
+        # Only the buttons change this one. The page may still know an old value.
+        now = {"tunnel": service.settings.tunnel}
+        service.update_settings(body.model_copy(update=now))
         return service.state()
 
     @app.put("/api/autostart", dependencies=private)
@@ -1150,6 +1176,33 @@ def create_app(service: Service) -> FastAPI:
         on = service.settings.model_copy(update={"phone_access": True})
         service.update_settings(on)
         return {"ok": True}
+
+    @app.post("/api/tailscale", dependencies=private)
+    async def connect_tailscale():
+        """Also opens the page again on which the user has to sign in."""
+        await service.remote.connect_tailscale()
+        return service.remote.state()
+
+    @app.delete("/api/tailscale", dependencies=private)
+    async def leave_tailscale():
+        await service.remote.leave_tailscale()
+        return service.remote.state()
+
+    @app.post("/api/apps/{name}", dependencies=private)
+    async def connect_app(name: str):
+        return {"link": service.remote.connect_app(name)}
+
+    @app.post("/api/apps/{name}/open", dependencies=private)
+    async def open_app_page(name: str):
+        if name not in APPS:
+            raise HTTPException(404, "Not found")
+        await asyncio.to_thread(webbrowser.open, APPS[name].page)
+        return {"ok": True}
+
+    @app.delete("/api/apps/{name}", dependencies=private)
+    async def disconnect_app(name: str):
+        service.remote.apps.disconnect(name)
+        return service.remote.state()
 
     @app.delete("/api/phone/devices/{identifier}", dependencies=private)
     async def remove_device(identifier: str):

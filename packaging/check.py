@@ -36,6 +36,7 @@ def main() -> None:
     ).stdout
     print(report)
     assert "[ok] Tunnel: included, cloudflared version" in report
+    assert "[ok] Tailscale: included, Tailscale" in report
     assert "[ok] Wake word" in report
     process = subprocess.Popen(
         [program, "mcp"], env=env, stdin=subprocess.PIPE, stdout=subprocess.PIPE,

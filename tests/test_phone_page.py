@@ -395,8 +395,10 @@ def test_the_apps_accept_links_of_the_page_and_no_other_address(app):
     pattern = re.compile(link_patterns()[app], re.ASCII)
     code = "#" + "aB3_-" * 6
     good = "https://some-words.trycloudflare.com/"
+    own = "https://openfall.tail1234.ts.net/"  # With Tailscale
     for choices in ("", "&speak=no", "&speak=yes&language=ar-SA&interface=ml"):
         assert pattern.fullmatch(good + code + choices), choices
+        assert pattern.fullmatch(own + code + choices), choices
     for bad in (
         good, good + "#short",
         good + code + "&", good + code + "&speak=", good + code + "&=x",
@@ -408,6 +410,8 @@ def test_the_apps_accept_links_of_the_page_and_no_other_address(app):
         "https://me@some-words.trycloudflare.com/" + code,
         "https://some-words.trycloudflare.com:81/" + code,
         "https://a.some-words.trycloudflare.com/" + code,
+        "https://openfall.ts.net/" + code, "https://a.b.tail1234.ts.net/" + code,
+        "https://openfall.tail1234.ts.net.evil.test/" + code,
     ):
         assert not pattern.fullmatch(bad), bad
 

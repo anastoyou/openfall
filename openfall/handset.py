@@ -23,7 +23,7 @@ from urllib.parse import urlparse
 
 from fastapi import WebSocket, WebSocketDisconnect
 from PIL import Image
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, BeforeValidator, Field
 
 from .core.permissions import Risk
 from .core.registry import ToolError, ToolRegistry, ToolResult, tool
@@ -89,16 +89,30 @@ words first. Call the tool, and accept the answer.
 """
 
 
+def _words(limit: int) -> Any:
+    """Text of any app. A part that is too long or broken must not cost the whole answer.
+
+    Apps up to version 0.4.1 cut long texts in the middle of an emoji. Half of one is not a
+    text that can be stored or sent.
+    """
+    def clean(value: Any) -> Any:
+        if not isinstance(value, str):
+            return value
+        return value.encode("utf-16", "surrogatepass").decode("utf-16", "ignore")[:limit]
+
+    return Annotated[str, BeforeValidator(clean)]
+
+
 class Element(BaseModel):
     """One thing on the phone's screen."""
 
     n: int = Field(ge=1, le=10_000)
-    kind: str = Field(default="", max_length=80)
-    text: str = Field(default="", max_length=2_000)
-    about: str = Field(default="", max_length=2_000)  # Its description or hint
-    name: str = Field(default="", max_length=300)  # What the app's makers called it
+    kind: _words(80) = ""
+    text: _words(2_000) = ""
+    about: _words(2_000) = ""  # Its description or hint
+    name: _words(300) = ""  # What the app's makers called it
     box: tuple[int, int, int, int] = (0, 0, 0, 0)
-    marks: list[str] = Field(default=[], max_length=12)
+    marks: list[_words(400)] = Field(default=[], max_length=12)
 
     @property
     def label(self) -> str:
@@ -120,13 +134,13 @@ class Element(BaseModel):
 
 
 class Screen(BaseModel):
-    app: str = Field(default="", max_length=200)
-    package: str = Field(default="", max_length=300)
+    app: _words(200) = ""
+    package: _words(300) = ""
     keyboard: bool = False
     size: tuple[int, int] = (0, 0)
     elements: list[Element] = Field(default=[], max_length=MAX_ELEMENTS)
     more: int = 0  # Elements that were left out
-    note: str = Field(default="", max_length=500)
+    note: _words(500) = ""
 
     def describe(self) -> str:
         lines = [f"App: {self.app or self.package or 'unknown'}"]
@@ -165,7 +179,7 @@ class Answer(BaseModel):
 
     id: str = Field(max_length=40)
     ok: bool
-    text: str = Field(default="", max_length=20_000)
+    text: _words(20_000) = ""
     screen: Screen | None = None
     picture: str = Field(default="", max_length=MAX_PICTURE)  # JPEG in Base64
 
@@ -296,7 +310,9 @@ class Handset:
         if answer.screen is not None:
             self.screen = answer.screen
         if not answer.ok:
-            raise ToolError(answer.text or "The phone could not do that.")
+            problem = answer.text or "The phone could not do that."
+            now = answer.screen.describe() if answer.screen is not None else ""
+            raise ToolError(f"{problem}\n{now}".strip())
         return answer
 
     def answered(self, device: str, answer: Answer) -> bool:

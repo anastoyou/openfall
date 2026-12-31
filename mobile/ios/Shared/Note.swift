@@ -9,7 +9,7 @@ enum Note {
     private static let signSize = 32
 
     static func isAddress(_ text: String) -> Bool {
-        text.range(of: #"^https://[a-z0-9-]+\.trycloudflare\.com$"#, options: .regularExpression) != nil
+        text.range(of: #"^https://[a-z0-9-]+\.(?:trycloudflare\.com|[a-z0-9-]+\.ts\.net)$"#, options: .regularExpression) != nil
     }
 
     /// The address in a note, or nothing when somebody else wrote it.

@@ -98,12 +98,12 @@ class DeviceStore:
         part.replace(self._path)
         self.all = devices
 
-    def add(self, name: str) -> tuple[Device, str]:
+    def add(self, name: str, seen: bool = True) -> tuple[Device, str]:
         """Returns the token too, which cannot be read again later."""
         token = secrets.token_urlsafe(32)
         device = Device(
-            id=secrets.token_hex(8), name=name, added=_now(), seen=_now(),
-            token=_fingerprint(token),
+            id=secrets.token_hex(8), name=name, added=_now(),
+            seen=_now() if seen else "", token=_fingerprint(token),
         )
         try:
             self._save([*self.all, device])

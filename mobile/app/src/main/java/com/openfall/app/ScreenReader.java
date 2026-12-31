@@ -31,6 +31,7 @@ final class ScreenReader {
     private static final int MAX_DEPTH = 60;
 
     final List<AccessibilityNodeInfo> nodes = new ArrayList<>();
+    private final List<String> labels = new ArrayList<>();  // What each of them says
     final Point size;
     String owner = "";  // The app in front
     boolean isPrivate;
@@ -119,6 +120,42 @@ final class ScreenReader {
         return elements.length() == 0 && !isPrivate && !isOurs;
     }
 
+    /**
+     * Where something of an earlier list is now, or null. An app uses the rows of a list again
+     * for other content, so the same row may be another chat when a message has arrived.
+     */
+    AccessibilityNodeInfo find(ScreenReader earlier, int number, boolean sameWords) {
+        if (number < 1 || number > earlier.nodes.size()) {
+            return null;
+        }
+        String label = earlier.labels.get(number - 1);
+        int place = nodes.indexOf(earlier.nodes.get(number - 1));
+        if (place >= 0) {
+            AccessibilityNodeInfo node = nodes.get(place);
+            String now = labels.get(place);
+            if (!sameWords || node.isEditable() || now.equals(label)
+                    || !isInList(node) && withoutNumbers(now).equals(withoutNumbers(label))) {
+                return node;  // Outside a list only a number has changed, such as a time
+            }
+        }
+        place = labels.indexOf(label);
+        boolean isOnlyOne = place >= 0 && place == labels.lastIndexOf(label);
+        return isOnlyOne && !label.trim().isEmpty() ? nodes.get(place) : null;
+    }
+
+    private static String withoutNumbers(String label) {
+        return label.replaceAll("\\p{Nd}+", "0");
+    }
+
+    private static boolean isInList(AccessibilityNodeInfo node) {
+        for (AccessibilityNodeInfo part = node.getParent(); part != null; part = part.getParent()) {
+            if (part.isScrollable() || part.getCollectionInfo() != null) {
+                return true;
+            }
+        }
+        return false;
+    }
+
     /** Changes when something on the screen does. */
     String signature() {
         return owner + elements;
@@ -185,7 +222,12 @@ final class ScreenReader {
 
     private static String shorten(CharSequence text) {
         String clean = text == null ? "" : text.toString().trim();
-        return clean.length() > MAX_LABEL ? clean.substring(0, MAX_LABEL) + "…" : clean;
+        if (clean.length() <= MAX_LABEL) {
+            return clean;
+        }
+        // An emoji is two characters, and half of one would make the whole answer unreadable
+        boolean cutsEmoji = Character.isHighSurrogate(clean.charAt(MAX_LABEL - 1));
+        return clean.substring(0, cutsEmoji ? MAX_LABEL - 1 : MAX_LABEL) + "…";
     }
 
     private static String text(AccessibilityNodeInfo node) {
@@ -210,6 +252,8 @@ final class ScreenReader {
             return;
         }
         nodes.add(node);
+        String name = node.getViewIdResourceName();
+        labels.add(text + "\n" + about + "\n" + (name == null ? "" : name));
         JSONArray marks = new JSONArray();
         if (node.isPassword()) {
             marks.put("password");
@@ -235,8 +279,7 @@ final class ScreenReader {
         elements.put(new JSONObject()
                 .put("n", nodes.size()).put("kind", kind(node)).put("text", text)
                 .put("about", about.equals(text) ? "" : about)
-                .put("name", node.getViewIdResourceName() == null ? ""
-                        : node.getViewIdResourceName())
+                .put("name", name == null ? "" : name)
                 .put("box", new JSONArray().put(box.left).put(box.top).put(box.right)
                         .put(box.bottom))
                 .put("marks", marks));

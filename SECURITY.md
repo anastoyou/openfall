@@ -63,13 +63,41 @@ remote access, and the devices in your list can connect.
 - The computer keeps a name, two dates and a fingerprint of each device's token, in a file
   that lets nobody in. The token itself is only on the device. Whoever can use the unlocked
   device can use your computer, so lock your phone.
-- The connection has a new address after every restart. To tell your devices, OpenFall leaves
-  a note for each at ntfy.sh, a free public service. The note is encrypted and signed with a
+- With Cloudflare, the connection has a new address after every restart. To tell your devices
+  the address, also when you change to Tailscale, OpenFall leaves a note for each at ntfy.sh, a
+  free public service. The note is encrypted and signed with a
   key that only your computer and that device have. The computer's part of it is in the
   system's password store. Without one, devices have to scan again after a restart.
 - Settings, keys and saved facts cannot be reached from outside.
-- The connection is encrypted, but it passes through Cloudflare, which could technically
-  read it.
+- A Cloudflare connection is encrypted, but Cloudflare could technically read it. With
+  Tailscale the encryption ends on this computer, and Tailscale only passes it on.
+
+### With Tailscale
+
+- It is off until you connect your own account, on Tailscale's own page. OpenFall never sees
+  your login. It opens no other site for this than `tailscale.com`.
+- The address is permanent and public. It has your network's name in it and is listed in the
+  public record of certificates, so strangers can find it. Without a code, a remembered device
+  or a private link they get nothing but the empty page.
+- The keys of this computer are in the folder `tailscale` of OpenFall's data, in a file and not
+  in the password store. Whoever copies them can pretend to be this computer in your network.
+- **Disconnect** in Settings goes back to Cloudflare and keeps the sign-in for later. To end it
+  completely, also remove the device `openfall` on Tailscale's
+  [Machines page](https://console.tailscale.com/admin/machines).
+
+### AI apps on the web
+
+- Claude, ChatGPT and Gemini get nothing until you connect them. Each has its own private link,
+  and OpenFall keeps only its fingerprint. **Whoever has the link can use the tools**, so do not
+  share it. The app's provider stores it with your account.
+- Deleting, commands, private files and the other risky actions wait for your approval on the
+  computer or a connected phone, also when you chose "never". The question names the app.
+- Without a question, these apps can look at the screen, list and read ordinary files, open
+  apps and pages, click and type. What they see goes to their provider. Choose "every change"
+  to approve more, though looking and reading never ask.
+- They cannot reach your chats, saved facts, skills, schedule, settings or the tools of other
+  MCP servers.
+- **Disconnect** ends a link at once. **Stop** refuses these apps for a minute.
 
 ## The assistant on the phone
 
@@ -100,10 +128,12 @@ Everything here is off in the Android app until you turn it on.
 | Messages, tool results, screenshots, saved facts | The AI service you use. With Ollama, nobody. With the free AI, OpenRouter and the service it picks, which may keep them and train on them |
 | Voice recordings | Google's free web speech service, without an account |
 | What you say in the apps for Android and iPhone | The speech service of the phone, usually Google's or Apple's |
-| The screen of the phone, during a task for it | Your computer through Cloudflare, then the AI service |
+| The screen of the phone, during a task for it | Your computer through Cloudflare or Tailscale, then the AI service |
 | The speech model for "Hey OpenFall" | Downloaded once from alphacephei.com, which sees your IP address. The sound stays here |
 | Replies read aloud | Microsoft's online voice service |
-| Phone and remote access | Cloudflare, only while it is on |
+| Phone and remote access | Cloudflare or Tailscale, only while it is on. Tailscale knows your account, this computer's name there and its IP addresses |
+| The permanent address | Let's Encrypt, which makes its certificate, and the public list of certificates |
+| What an AI app on the web asks for | That app: Anthropic, OpenAI or Google |
 | The encrypted address for remembered devices | ntfy.sh, only while remote access is on. It sees the IP addresses of your computer and devices, and keeps a note for 12 hours |
 | What the AI gives to a tool of an MCP server that you added | That server, and whoever runs it |
 | Looking for a new version | GitHub, which sees your IP address. Settings can turn it off |

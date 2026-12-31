@@ -109,6 +109,15 @@ jobs:
           if (-not (Test-Path "C:\Program Files*\Inno Setup *\ISCC.exe")) {
             choco install innosetup --yes --no-progress
           }
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: helper/go.mod
+          cache-dependency-path: helper/go.sum
+      - name: Test the helper with Tailscale
+        working-directory: helper
+        run: |
+          go vet .
+          go test .
       - run: uv sync --frozen --no-dev --group package
       - run: uv run --no-sync python packaging/build.py 2>&1 | tee -a run.log
       - name: Try the packaged app

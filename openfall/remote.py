@@ -1,10 +1,12 @@
-"""Control this computer from a phone or any browser, through a temporary address.
+"""Control this computer from a phone or any browser, through a public address.
 
 The phone gets its own small server on a second port, so the desktop interface and its
-settings are never reachable from outside. The Cloudflare tunnel needs no account, domain
-or shared Wi-Fi. Its address is new at every start and reaches the phone in a QR code, with
-a code that works once. After that the phone uses a token until it is removed. When OpenFall
-starts again, the phone finds the new address through relay.py.
+settings are never reachable from outside. The address reaches the phone in a QR code, with
+a code that works once. After that the phone uses a token until it is removed.
+
+There are two ways to get an address. With the user's free Tailscale account it stays the
+same. The Cloudflare tunnel needs no account, but its address is new at every start, and the
+phone finds it through relay.py. AI apps on the web need the permanent one. See apps.py.
 """
 
 from __future__ import annotations
@@ -17,6 +19,7 @@ import secrets
 import socket
 import time
 import wave
+import webbrowser
 import zlib
 from typing import TYPE_CHECKING, Annotated, Any, Literal
 
@@ -33,10 +36,13 @@ from fastapi import (
     WebSocket,
     WebSocketDisconnect,
 )
-from fastapi.responses import FileResponse, JSONResponse, Response
+from fastapi.exceptions import RequestValidationError
+from fastapi.responses import FileResponse, JSONResponse, Response, StreamingResponse
 from pydantic import BaseModel, Field
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 
+from . import mcp
+from .apps import Apps
 from .core import words
 from .core.attachments import MAX_FILES
 from .core.config import LANGUAGES, Effort, resource
@@ -47,6 +53,7 @@ from .core.voice import spoken_note, synthesize, transcribe
 from .desktop import desktop
 from .handset import Answer
 from .relay import RELAY, leave_note
+from .tailscale import Tailscale
 from .tunnel import Tunnel
 
 if TYPE_CHECKING:
@@ -66,7 +73,8 @@ WEB_FILES = {
 HEADERS = {
     "Content-Security-Policy": (
         "default-src 'self'; img-src 'self' blob:; media-src blob:; "
-        f"connect-src 'self' {RELAY} https://*.trycloudflare.com; "
+        f"connect-src 'self' {RELAY} https://*.trycloudflare.com "
+        "https://*.ts.net; "
         "object-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'"
     ),
     "X-Content-Type-Options": "nosniff",
@@ -75,6 +83,7 @@ HEADERS = {
 }
 MAX_VOICE_BYTES = 8_000_000
 MAX_TOKEN_BYTES = 200
+MAX_MESSAGE_BYTES = 10_000_000  # Of an AI app on the web
 LINK_SECONDS = 120
 MOVE_SECONDS = 120
 CLOSE_SECONDS = 2
@@ -139,6 +148,7 @@ class RemoteLink:
         self.problem = ""
         self.port = 0
         self.devices = DeviceStore()
+        self.apps = Apps()
         self._code = ""
         self._moves: dict[str, tuple[str, str, float]] = {}  # Device, token and end
         self._links: dict[str, tuple[str, str, float]] = {}  # Device, file and end
@@ -148,13 +158,21 @@ class RemoteLink:
         self._address_changed = asyncio.Event()
         self._server: uvicorn.Server | None = None
         self._serving: asyncio.Task | None = None
-        self._tunnel: Tunnel | None = None
+        self._tunnel: Tunnel | Tailscale | None = None
+        self.joining: Tailscale | None = None  # Until its address works for the first time
+        self._step = ""  # What the user has to do meanwhile
+        self._opened = ""  # The page of Tailscale that was opened last
 
     # Starting and stopping
 
     async def start(self, tunnel: bool = True) -> None:
-        if self._server is not None:
-            return
+        if self._server is None:
+            self._serve()
+        if tunnel and self._tunnel is None:
+            own = self.service.settings.tunnel == "tailscale"
+            self._tunnel = self._open(Tailscale if own else Tunnel)
+
+    def _serve(self) -> None:
         self._new_code()
         listener = socket.socket()
         listener.bind(("127.0.0.1", 0))
@@ -171,21 +189,24 @@ class RemoteLink:
         )
         self._serving = asyncio.create_task(self._server.serve(sockets=[listener]))
         self._telling = asyncio.create_task(self._tell_devices())
-        if tunnel:
-            loop = asyncio.get_running_loop()
 
-            def report(address: str, problem: str) -> None:
-                if not loop.is_closed():
-                    loop.call_soon_threadsafe(self._set_address, current, address, problem)
+    def _open(self, kind: type[Tunnel] | type[Tailscale]) -> Tunnel | Tailscale:
+        loop = asyncio.get_running_loop()
 
-            self._tunnel = current = Tunnel(self.port, report)
-            current.start()
+        def report(address: str, problem: str) -> None:
+            if not loop.is_closed():
+                loop.call_soon_threadsafe(self._set_address, tunnel, address, problem)
+
+        tunnel = kind(self.port, report)
+        tunnel.start()
+        return tunnel
 
     async def stop(self) -> None:
         if self._server is None:
             return
-        if self._tunnel is not None:
-            self._tunnel.stop()
+        for tunnel in filter(None, (self._tunnel, self.joining)):
+            tunnel.stop()
+        self.joining = None
         self._telling.cancel()
         self._moves.clear()
         self._links.clear()
@@ -195,12 +216,69 @@ class RemoteLink:
         self._server = self._serving = self._tunnel = None
         self.address = self.problem = ""
 
-    def _set_address(self, tunnel: Tunnel, address: str, problem: str) -> None:
+    def _set_address(
+        self, tunnel: Tunnel | Tailscale | None, address: str, problem: str
+    ) -> None:
+        if tunnel is not None and tunnel is self.joining:
+            self._step = problem
+            if not address:
+                self._show_page(tunnel)
+                self.changed()
+                return
+            if self._tunnel is not None:
+                self._tunnel.stop()
+            self._tunnel, self.joining = tunnel, None
+            self.service.keep(tunnel="tailscale", phone_access=True)
         if tunnel is not self._tunnel:
             return  # A late report from a tunnel that was turned off
         self.address, self.problem = address, problem
         self._address_changed.set()
         self.changed()
+
+    # The user's Tailscale account
+
+    async def connect_tailscale(self) -> None:
+        """What works now goes on until the new address works."""
+        if not self.available:
+            raise AgentError("Use the OpenFall app for this.")
+        current = self.joining or self._tunnel
+        if isinstance(current, Tailscale):
+            self._opened = ""
+            self._show_page(current)
+            return
+        await self.start(tunnel=False)
+        self._step = self._opened = ""
+        self.joining = self._open(Tailscale)
+        self.changed()
+
+    def _show_page(self, tunnel: Tailscale) -> None:
+        if tunnel.page and tunnel.page != self._opened:
+            self._opened = tunnel.page
+            self.service.start_work(asyncio.to_thread(webbrowser.open, tunnel.page))
+
+    async def leave_tailscale(self) -> None:
+        """Use Cloudflare instead. The sign-in stays, and so does the address for later."""
+        if self.joining:
+            self.joining.stop()
+            self.joining = None
+        if isinstance(self._tunnel, Tailscale):
+            self._tunnel.stop()
+            self._tunnel = None
+            self.address = self.problem = ""
+        self.service.keep(tunnel="cloudflare")
+        await self.service.apply_phone_access()
+
+    @property
+    def is_permanent(self) -> bool:
+        return isinstance(self._tunnel, Tailscale)
+
+    def connect_app(self, name: str) -> str:
+        """A new private link for an AI app on the web."""
+        if not self.is_permanent or not self.address:
+            raise AgentError("Connect Tailscale first.")
+        link = f"{self.address}/mcp/{self.apps.connect(name)}"
+        self.changed()
+        return link
 
     def changed(self) -> None:
         """Tell the desktop interface to fetch the new state. Phones ignore this."""
@@ -360,6 +438,14 @@ class RemoteLink:
         return {
             "on": self._server is not None,
             "problem": self.problem,
+            "tailscale": {
+                "on": self.is_permanent,
+                "address": self.address if self.is_permanent else "",
+                "joining": self.joining is not None,
+                "step": self._step if self.joining else "",
+                "page": bool(getattr(self.joining or self._tunnel, "page", "")),
+            },
+            "apps": self.apps.state(),
             "qr": rows,
             "link": link,
             "devices": [
@@ -423,7 +509,8 @@ def create_phone_app(phone: RemoteLink) -> FastAPI:
     service = phone.service
     app = FastAPI(docs_url=None, redoc_url=None, openapi_url=None)
     app.add_middleware(
-        TrustedHostMiddleware, allowed_hosts=["127.0.0.1", "*.trycloudflare.com"]
+        TrustedHostMiddleware,
+        allowed_hosts=["127.0.0.1", "*.trycloudflare.com", "*.ts.net"],
     )
 
     async def authorise(x_openfall_token: str = Header("")) -> Device:
@@ -442,6 +529,13 @@ def create_phone_app(phone: RemoteLink) -> FastAPI:
     @app.exception_handler(ToolError)
     async def expected_error(_, exc):
         return JSONResponse({"detail": str(exc)}, status_code=409)
+
+    @app.exception_handler(RequestValidationError)
+    async def not_understood(_, exc):
+        """Without what was sent, because that may be a private text from the screen."""
+        places = {".".join(str(part) for part in error["loc"]) for error in exc.errors()}
+        log.warning("A phone sent something unexpected: %s", ", ".join(sorted(places)[:5]))
+        return JSONResponse({"detail": "Check the values and try again."}, 422)
 
     @app.get("/")
     async def index():
@@ -482,6 +576,36 @@ def create_phone_app(phone: RemoteLink) -> FastAPI:
     @app.websocket("/ws")
     async def events(websocket: WebSocket):
         await phone.connect(websocket)
+
+    @app.post("/mcp/{secret}")
+    async def tools(secret: str, request: Request):
+        """For AI apps on the web, which show no sign of who they are but the link."""
+        link = phone.apps.find(secret) if phone.is_permanent else None
+        limit = MAX_MESSAGE_BYTES if link else MAX_TOKEN_BYTES
+        data = bytearray()
+        async for chunk in request.stream():
+            data += chunk
+            if len(data) > limit:
+                break
+        if link is None:
+            raise HTTPException(404, "Not found")
+        if len(data) > limit:
+            raise HTTPException(413, "Check the values and try again.")
+        try:
+            message = json.loads(data)
+        except ValueError:
+            message = None
+        if not isinstance(message, dict):
+            raise HTTPException(400, "Check the values and try again.")
+        if phone.apps.was_used(link):
+            phone.changed()
+        answer = service.answer_app(link.name, message)
+        if message.get("method") == "tools/call":
+            return StreamingResponse(
+                mcp.keep_alive(answer), media_type="text/event-stream"
+            )
+        reply = await answer
+        return JSONResponse(reply) if reply else Response(status_code=202)
 
     private = [Depends(authorise)]
 

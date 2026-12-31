@@ -11,7 +11,7 @@ import base64
 import json
 import logging
 import sys
-from collections.abc import Awaitable, Callable
+from collections.abc import AsyncIterator, Awaitable, Callable
 from typing import Any
 
 from . import __version__
@@ -23,6 +23,7 @@ log = logging.getLogger(__name__)
 VERSIONS = ("2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05")
 METHOD_NOT_FOUND = -32601
 INVALID_PARAMS = -32602
+KEEP_ALIVE_SECONDS = 15
 # Runs a tool: its call's id, its name and its arguments
 Call = Callable[[str, str, dict[str, Any]], Awaitable[ToolResult]]
 
@@ -74,6 +75,17 @@ async def answer(
         error = {"code": METHOD_NOT_FOUND, "message": f"Unknown method: {method}"}
         return {**reply, "error": error}
     return {**reply, "result": result}
+
+
+async def keep_alive(work: Awaitable[Any]) -> AsyncIterator[str]:
+    """One answer, with signs of life before it, because an approval can take long."""
+    task = asyncio.ensure_future(work)
+    try:
+        while not (await asyncio.wait({task}, timeout=KEEP_ALIVE_SECONDS))[0]:
+            yield ": waiting\n\n"
+        yield f"event: message\ndata: {json.dumps(task.result())}\n\n"
+    finally:
+        task.cancel()
 
 
 async def serve_stdio(registry: ToolRegistry) -> None:

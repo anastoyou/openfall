@@ -31,7 +31,7 @@ analysis = Analysis(
         (str(ROOT / "LICENSE"), "."),
         (str(ROOT / "build" / "THIRD-PARTY-LICENSES.txt"), "."),
     ],
-    # cloudflared, and on Linux the sound library. Vosk is for "Hey OpenFall".
+    # cloudflared, the helper with Tailscale, and on Linux the sound library. Vosk is for "Hey OpenFall".
     binaries=[
         *((str(file), "openfall/bin") for file in (ROOT / "openfall" / "bin").iterdir()),
         *collect_dynamic_libs("vosk", search_patterns=["*.dll", "*.dyld", "*.so"]),

@@ -1,5 +1,7 @@
 """Build the app for the system this runs on. The files to share appear in dist/.
 
+Needs Go, for the program in helper/.
+
 Run: uv run --group package python packaging/build.py
 """
 
@@ -17,12 +19,13 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 
-from openfall import __version__, tunnel  # noqa: E402
+from openfall import __version__, tailscale, tunnel  # noqa: E402
 
 BUILD, DIST = ROOT / "build", ROOT / "dist"
 BIN = ROOT / "openfall" / "bin"
 WINDOWS, MACOS = sys.platform == "win32", sys.platform == "darwin"
 ARM = platform.machine().lower() in ("arm64", "aarch64")
+LICENSE_FILES = ("LICEN", "COPYING", "NOTICE")
 DESKTOP_ENTRY = """[Desktop Entry]
 Type=Application
 Name=OpenFall
@@ -50,13 +53,40 @@ def run(*command: str | Path) -> None:
     subprocess.run([str(part) for part in command], cwd=ROOT, check=True)
 
 
+def go_licenses() -> list[str]:
+    """Those of Tailscale and of the other Go code in the helper."""
+    template = "{{with .Module}}{{.Path}} {{.Version}}|{{.Dir}}{{end}}"
+    rows = subprocess.run(
+        ["go", "list", "-deps", "-f", template, "."], cwd=ROOT / "helper", check=True,
+        capture_output=True, encoding="utf-8",
+    ).stdout.splitlines()
+    parts = []
+    for row in sorted({row for row in rows if "|" in row}):
+        name, folder = row.split("|", 1)
+        if Path(folder) == ROOT / "helper":
+            continue
+        texts = [
+            file.read_text("utf-8", errors="replace")
+            for file in sorted(Path(folder).iterdir())
+            if file.is_file() and file.name.upper().startswith(LICENSE_FILES)
+        ]
+        if not texts:
+            sys.exit(f"{name} has no licence file")
+        parts.append("\n".join([name, *texts]))
+    go = subprocess.run(
+        ["go", "env", "GOROOT"], check=True, capture_output=True, encoding="utf-8"
+    ).stdout.strip()
+    return [*parts, "Go\n" + (Path(go) / "LICENSE").read_text("utf-8")]
+
+
 def write_licenses(path: Path) -> None:
     """The licences of everything that is packed into the app."""
     parts = [
         "OpenFall is made with the work of others. Their licences follow.\n\n"
         f"cloudflared {tunnel.VERSION}, Apache License 2.0\n"
         "https://github.com/cloudflare/cloudflared\n"
-        "http://www.apache.org/licenses/LICENSE-2.0\n"
+        "http://www.apache.org/licenses/LICENSE-2.0\n",
+        *go_licenses(),
     ]
     found = {item.metadata["Name"]: item for item in metadata.distributions()}
     for name in sorted(found, key=str.lower):
@@ -72,7 +102,7 @@ def write_licenses(path: Path) -> None:
         text = [f"{name} {item.version}, {title.splitlines()[0] if title else classes}"]
         text += [link.split(",")[-1].strip() for link in links[:1]]
         for file in item.files or []:
-            is_text = file.name.upper().startswith(("LICEN", "COPYING", "NOTICE"))
+            is_text = file.name.upper().startswith(LICENSE_FILES)
             if is_text and Path(item.locate_file(file)).is_file():
                 text.append(
                     Path(item.locate_file(file)).read_text("utf-8", errors="replace")
@@ -142,6 +172,7 @@ def main() -> None:
     shutil.rmtree(DIST, ignore_errors=True)
     shutil.rmtree(BIN, ignore_errors=True)
     tunnel.download(BIN)
+    tailscale.build(BIN)
     if not WINDOWS and not MACOS:
         add_sound_library()
     write_licenses(BUILD / "THIRD-PARTY-LICENSES.txt")

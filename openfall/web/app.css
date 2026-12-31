@@ -136,6 +136,16 @@ header > * { flex: none; white-space: nowrap; }
   display: flex; flex-wrap: wrap; align-items: center; gap: 8px 14px; padding: 10px 20px;
   background: var(--panel); border-bottom: 1px solid var(--line);
 }
+#connection:not([hidden]) {
+  display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; padding: 8px 20px; font-size: 14px;
+  color: var(--soft); border-bottom: 1px solid var(--line);
+}
+#connection-text { flex: 1; min-width: 180px; }
+.spinner {
+  display: inline-block; flex: none; width: 16px; height: 16px; border: 2px solid var(--line); border-top-color: var(--accent);
+  border-radius: 50%; vertical-align: -3px; animation: turn 1s linear infinite;
+}
+@keyframes turn { to { transform: rotate(360deg); } }
 #update-text { flex: 1; min-width: 200px; }
 #update a { color: inherit; }
 #composer {
@@ -223,7 +233,8 @@ dialog input:not([type=checkbox]), dialog select, dialog textarea {
 .saved li { display: flex; align-items: center; gap: 10px; justify-content: space-between; margin-bottom: 6px; }
 .saved button { white-space: nowrap; }
 .devices small { display: block; color: var(--soft); }
-.devices .problem, #plugin-errors { color: var(--danger); }
+.devices .done { color: var(--accent); }
+.devices .problem, #plugin-errors, #apps-problem, #tailscale-problem { color: var(--danger); }
 #phone-devices:not(:empty) { margin-top: 20px; }
 .actions { display: flex; justify-content: flex-end; gap: 10px; margin-top: 14px; }
 
@@ -265,7 +276,10 @@ body.mini > :not(#flyout) { display: none; }
 .engine { font-size: 13px; }
 .phone-card p { margin: 4px 0 10px; color: var(--soft); }
 .qr { width: 190px; height: 190px; flex: none; border-radius: 12px; }
-#phone { padding: 24px; }
+#phone, #tailscale { padding: 24px; }
+#tailscale { width: min(440px, calc(100vw - 24px)); }
+#tailscale p { margin: 10px 0 0; color: var(--soft); }
+#tailscale p:empty, #apps-problem:empty { display: none; }
 #phone .phone-card { margin-top: 0; }
 #phone .qr { width: 250px; height: 250px; }
 @media (max-width: 720px) { .phone-card { flex-direction: column; text-align: center; } }

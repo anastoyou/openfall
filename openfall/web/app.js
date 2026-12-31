@@ -276,14 +276,13 @@ function drawCode(rows) {
   return canvas;
 }
 
-async function renderPhone(box) {
-  const phone = await getJson('GET', 'phone');
+function renderPhone(box, phone) {
   const words = make('div');
   words.append(make('strong', '', phone.connected ? t('Phone connected') : t('Control this computer from your phone')));
   words.append(make('p', '', said(phone.problem) || (phone.qr.length
     ? t('Scan this with the camera of an iPhone or Android phone, or with the OpenFall app. Or open the link in a browser on any computer. Each code connects one device, on any network.') + ' ' +
       (phone.can_remember ? '' : t('This computer has no password store, so devices have to scan again when OpenFall was restarted.'))
-    : t('Preparing the connection. This can take ten minutes or more. The QR code appears here as soon as it works.'))));
+    : phone.tailscale.on ? t('Connecting…') : t('Preparing the QR code. This can take ten minutes.'))));
   const actions = make('div', 'actions');
   const add = (label, action) => {
     const button = make('button', '', label);
@@ -295,8 +294,9 @@ async function renderPhone(box) {
     await navigator.clipboard.writeText(phone.link);
     button.textContent = t('Copied');
   });
+  if (!phone.tailscale.on && !phone.qr.length) add(t('Skip the wait with Tailscale (free)'), openTailscale);
   words.append(actions);
-  box.replaceChildren(...(phone.qr.length ? [drawCode(phone.qr)] : []), words);
+  box.replaceChildren(phone.qr.length ? drawCode(phone.qr) : make('i', 'spinner'), words);
   showDevices($('phone-devices'), phone.devices);
 }
 
@@ -329,11 +329,111 @@ function showDevices(list, devices) {
 async function openPhone() {
   if ($('phone').open) return;
   await api('POST', 'phone/start');
-  await renderPhone($('phone-details'));
+  await renderAccess();
   $('phone').showModal();
 }
 $('open-phone').onclick = attempt(openPhone);
 $('close-phone').onclick = () => $('phone').close();
+
+// Tailscale gives this computer an address that stays the same
+
+let access = null;  // How phones and AI apps reach this computer now
+async function renderAccess() {
+  const phone = await getJson('GET', 'phone');
+  const {on, address, joining, step, page} = phone.tailscale;
+  if (access && on && !access.tailscale.on) {  // It turned on remote access, too
+    state.settings.phone_access = form.phone_access.checked = true;
+    $('tailscale').close();
+    notice(t('Tailscale is connected.'));
+  }
+  access = phone;
+  renderPhone($('phone-details'), phone);
+  if ($('settings').open) showSavedAccess();
+
+  $('tailscale-step').hidden = !joining;
+  $('tailscale-step').lastElementChild.textContent = said(step) || t('Connecting…');
+  $('tailscale-connect').textContent = joining ? t('Open the page') : t('Connect Tailscale');
+  $('tailscale-connect').hidden = joining && !page;
+  $('tailscale-later').textContent = joining ? t('Cancel') : t('Not now');
+
+  $('connection').hidden = !joining && (!phone.on || Boolean(phone.link));
+  $('connection-text').textContent = said(joining ? step : phone.problem)
+    || (joining || on ? t('Connecting…') : t('Connecting your phone. This can take ten minutes.'));
+  $('connection-action').textContent = joining || on ? t('Open the page') : t('Skip the wait with Tailscale (free)');
+  $('connection-action').hidden = (joining || on) && !page;
+}
+function openTailscale() {
+  $('tailscale-problem').textContent = '';
+  if (!$('tailscale').open) $('tailscale').showModal();
+}
+const tailscaleAttempt = method => async () => {
+  $('tailscale-problem').textContent = '';
+  try {
+    await api(method, 'tailscale');
+    await renderAccess();
+    return true;
+  } catch (error) { $('tailscale-problem').textContent = error.message; }
+};
+const connectTailscale = tailscaleAttempt('POST');
+const leaveTailscale = tailscaleAttempt('DELETE');
+$('tailscale-connect').onclick = connectTailscale;
+$('tailscale-later').onclick = async () => { if (await leaveTailscale()) $('tailscale').close(); };
+$('connection-action').onclick = () => access.tailscale.on || access.tailscale.joining ? connectTailscale() : openTailscale();
+
+// AI apps on the web, which use this computer through a private link
+
+const APP_STEPS = {
+  claude: 'Link copied. In Claude, add a custom connector, paste the link and choose “No sign-in”.',
+  chatgpt: 'Link copied. In ChatGPT, add a custom MCP server, paste the link and choose “No authentication”.',
+  gemini: 'Link copied. In Gemini, paste it under “Custom apps”. Outside the US, use Gemini CLI.',
+};
+const appLinks = {};  // Only here, and only until the app has used it
+const appAttempt = action => async event => {
+  $('apps-problem').textContent = '';
+  try { await action(event.target); await renderAccess(); } catch (error) { $('apps-problem').textContent = error.message; }
+};
+async function copyFrom(button, text) {
+  await navigator.clipboard.writeText(text);
+  button.textContent = t('Copied');
+  await new Promise(resolve => setTimeout(resolve, 1000));
+}
+
+function showSavedAccess() {
+  const {tailscale: {on, address, joining}, problem, apps, devices} = access;
+  const row = (name, details, kind, buttons) => {
+    const item = make('li');
+    const words = make('span', '', name);
+    if (details) words.append(make('small', kind, details));
+    item.append(words, ...buttons.map(([label, action, isDanger, isOff]) => {
+      const button = make('button', isDanger ? 'danger' : '', label);
+      button.type = 'button';
+      button.disabled = Boolean(isOff);
+      button.setAttribute('aria-label', `${label}: ${name}`);
+      button.onclick = appAttempt(action);
+      return button;
+    }));
+    return item;
+  };
+  $('tailscale-row').replaceChildren(row('Tailscale',
+    address || (on || joining ? said(problem) || t('Connecting…') : t('Free. Your phone connects without waiting.')), address ? 'done' : '',
+    [on ? [t('Disconnect'), () => api('DELETE', 'tailscale'), true] : [t('Connect'), openTailscale]]));
+  $('apps-note').hidden = Boolean(address);
+  $('apps').replaceChildren(...apps.map(({id, label, status}) => {
+    const link = status === 'waiting' && appLinks[id];
+    const end = [status === 'connected' ? t('Disconnect') : t('Cancel'), () => api('DELETE', 'apps/' + id), true, !address];
+    const connect = [t('Connect'), async button => {
+      appLinks[id] = (await getJson('POST', 'apps/' + id)).link;
+      await copyFrom(button, appLinks[id]).catch(() => {});  // There is a button for it as well
+      await api('POST', `apps/${id}/open`);
+    }, false, !address];
+    const copy = [[t('Copy link'), button => copyFrom(button, link)]];
+    if (id === 'gemini') copy.push([t('Copy for Gemini CLI'),
+      button => copyFrom(button, `gemini mcp add --scope user --transport http openfall ${link}`)]);
+    return row(label, status === 'connected' ? t('Connected') : link ? t(APP_STEPS[id]) : '', status === 'connected' ? 'done' : '',
+      status === 'connected' ? [end] : link ? [...copy, end] : [connect]);
+  }));
+  showDevices($('devices'), devices);
+}
 
 // Keep the window above other apps
 
@@ -481,7 +581,7 @@ function showApproval(event) {
   if (document.querySelector(`[data-approval="${event.id}"]`)) return;
   const card = make('div', 'approval');
   card.dataset.approval = event.id;
-  card.append(make('strong', '', t('Allow this?')), ...approvalDetails(event));
+  card.append(make('strong', '', approvalTitle(event)), ...approvalDetails(event));
   const actions = make('div', 'actions');
   for (const [label, approved] of [[t('Don’t allow'), false], [t('Allow once'), true]]) {
     const button = make('button', approved ? 'primary' : '', label);
@@ -496,10 +596,7 @@ function showApproval(event) {
 let returnToFlyout = false;
 const handlers = {
   phone() {
-    if (!state?.phone) return;
-    const boxes = document.querySelectorAll('.phone-card');
-    boxes.forEach(box => { if (box.isConnected) attempt(() => renderPhone(box))(); });
-    if ($('settings').open) attempt(renderDevices)();
+    if (state?.phone) attempt(renderAccess)();
   },
   show_phone() { attempt(openPhone)(); },
   // The window went to the hidden icons, so the microphone must not stay on.
@@ -735,10 +832,6 @@ async function renderSaved(kind, action, describe) {
   if (!items.length) $(kind).append(make('li', '', t('Nothing yet.')));
 }
 
-async function renderDevices() {
-  showDevices($('devices'), (await getJson('GET', 'phone')).devices);
-}
-
 const REPEATS = {once: 'once', hourly: 'every hour', daily: 'every day', weekly: 'every week'};
 
 // Other MCP servers
@@ -814,7 +907,9 @@ async function openSettings() {
   $('plugin-errors').textContent = Object.entries(state.plugin_errors)
     .map(([name, error]) => t('Plugin {name} did not load: {error}', {name, error})).join('\n');
   renderProviderFields();
-  await renderDevices();
+  $('apps-problem').textContent = '';
+  await renderAccess();
+  showSavedAccess();
   $('server-result').textContent = '';
   await renderServers();
   await renderSaved('memories', t('Forget'), memory => memory.text);
@@ -990,6 +1085,10 @@ attempt(async () => {
     downloads = count;
     showDownloads();
   }).catch(() => {});  // Only a nice thing to know
+  if (state.phone) {
+    await renderAccess();
+    if (!state.settings.tunnel && !access.tailscale.joining) openTailscale();
+  }
   await findEngine();
 })();
 // Installing or signing in happens in another window, so look again on the way back.

@@ -43,6 +43,8 @@ function offerControl() {
 async function answerComputer(answer) {
   for (const wait of [500, 1500, 4000, 0]) {
     try { await api('POST', 'handset', answer); return; } catch (error) {
+      if (error.status === 422 && answer.screen)  // Otherwise it would wait in vain
+        return answerComputer({id: answer.id, ok: false, text: 'It was done, but the screen could not be read. Look at it with a picture.'});
       if (!wait || error.status) return;  // The computer gives up by itself
       await new Promise(resolve => setTimeout(resolve, wait));
     }

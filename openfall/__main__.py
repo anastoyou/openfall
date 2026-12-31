@@ -83,7 +83,7 @@ def run_mcp() -> int:
 
 
 def run_doctor() -> int:
-    from . import tunnel
+    from . import tailscale, tunnel
     from .brain import claude_code, engines
     from .core.config import Settings, resource
     from .core.errors import AgentError
@@ -111,14 +111,18 @@ def run_doctor() -> int:
             line(True, name, check())
         except (ToolError, OSError) as exc:
             line(False, name, exc)
-    included = resource("bin", tunnel.program_name())
-    if included.exists():
+    for name, program, otherwise in (
+        ("Tunnel", tunnel.program_name(), "downloaded when first used"),
+        ("Tailscale", tailscale.program_name(), "built with Go when first used"),
+    ):
+        included = resource("bin", program)
+        if not included.exists():
+            line(True, name, otherwise)
+            continue
         try:
-            line(True, "Tunnel", f"included, {desktop.program(str(included), '--version')}")
+            line(True, name, f"included, {desktop.program(str(included), '--version')}")
         except (ToolError, OSError) as exc:
-            line(False, "Tunnel", exc)
-    else:
-        line(True, "Tunnel", "downloaded when first used")
+            line(False, name, exc)
     try:
         import vosk  # noqa: F401
     except (ImportError, OSError) as exc:

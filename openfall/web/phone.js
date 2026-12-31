@@ -65,11 +65,11 @@ const withSpinner = (button, action) => attempt(async event => {
   try { await action(event); } finally { button.classList.remove('loading'); }
 });
 
-// OpenFall gets a new address at every start, and leaves an encrypted note about it at a
+// Without Tailscale, OpenFall gets a new address at every start. It leaves an encrypted note about it at a
 // public service. See relay.py. A paired device only waits at first. After a while without an
 // answer the page also offers to scan, and goes on trying.
 const RELAY = 'https://ntfy.sh';
-const ADDRESS = /^https:\/\/[a-z0-9-]+\.trycloudflare\.com$/;
+const ADDRESS = /^https:\/\/[a-z0-9-]+\.(?:trycloudflare\.com|[a-z0-9-]+\.ts\.net)$/;
 const FIND_MS = 3000;
 const FIND_AGAIN_MS = 10000;
 const LOST_MS = 60000;  // As in both apps
@@ -395,7 +395,7 @@ function showApproval(event) {
   if (document.querySelector(`[data-approval="${event.id}"]`)) return;
   const card = make('div', 'approval');
   card.dataset.approval = event.id;
-  card.append(make('strong', '', t('Allow this?')), ...approvalDetails(event));
+  card.append(make('strong', '', approvalTitle(event)), ...approvalDetails(event));
   const actions = make('div', 'actions');
   for (const [label, sign, approved] of [[t('Don’t allow'), 'close', false], [t('Allow once'), 'check', true]]) {
     const button = make('button', approved ? 'button primary' : 'button');

@@ -56,6 +56,12 @@
       <button type="button" id="update-later">Later</button>
     </div>
 
+    <div id="connection" role="status" hidden>
+      <i class="spinner"></i>
+      <span id="connection-text"></span>
+      <button type="button" id="connection-action"></button>
+    </div>
+
     <section id="messages" aria-live="polite"></section>
 
     <div id="approvals"></div>
@@ -101,6 +107,17 @@
     <div id="phone-details" class="phone-card"></div>
     <ul id="phone-devices" class="saved devices"></ul>
     <div class="actions"><button type="button" id="close-phone">Close</button></div>
+  </dialog>
+
+  <dialog id="tailscale">
+    <h2>Connect in seconds, without waiting</h2>
+    <p>With a free Tailscale account, this computer gets its own permanent address for your phone, Claude, ChatGPT and Gemini. This turns on remote access.</p>
+    <p id="tailscale-step" role="status" hidden><i class="spinner"></i> <span></span></p>
+    <p id="tailscale-problem" role="alert"></p>
+    <div class="actions">
+      <button type="button" id="tailscale-later"></button>
+      <button type="button" id="tailscale-connect" class="primary"></button>
+    </div>
   </dialog>
 
   <dialog id="settings">
@@ -159,7 +176,13 @@
       <label class="switch">
         <input type="checkbox" name="phone_access"> Let connected phones and browsers control this computer
       </label>
+      <ul id="tailscale-row" class="saved devices"></ul>
       <ul id="devices" class="saved devices"></ul>
+
+      <h3>AI apps (MCP)</h3>
+      <p id="apps-note">Connect Tailscale first.</p>
+      <ul id="apps" class="saved devices"></ul>
+      <p id="apps-problem" role="alert"></p>
 
       <h3>Voice</h3>
       <label>I speak
